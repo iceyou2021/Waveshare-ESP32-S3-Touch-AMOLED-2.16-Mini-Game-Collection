@@ -1,8 +1,13 @@
 #include "sound_events.h"
+#include "sound_level.h"
 #include <cassert>
 #include <cstdio>
 
 int main() {
+  assert((CodecUnityVolume*256/100)-1==0xbf);
+  assert(soundPeak(-1)==0 && soundPeak(0)==0 && soundPeak(40)==8000);
+  assert(soundPeak(100)==SoundMaxPeak && soundPeak(101)==SoundMaxPeak && SoundMaxPeak<32767);
+  for(int level=1;level<=100;++level) assert(soundPeak(level)>soundPeak(level-1));
   for(int game=0;game<GameCount;++game) {
     for(int event=int(SoundEvent::Select);event<=int(SoundEvent::Lose);++event) {
       auto p=soundPattern(GameId(game),SoundEvent(event));

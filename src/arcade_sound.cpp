@@ -1,4 +1,5 @@
 #include "arcade_sound.h"
+#include "sound_level.h"
 #include <Arduino.h>
 #include <ESP_I2S.h>
 #include <Wire.h>
@@ -48,7 +49,7 @@ void playPattern(const SoundPattern &pattern,int level) {
         int t=pos+i, p=int(phase>>16);
         int wave=p<32768?2*p-32768:98303-2*p;
         int envelope=std::min(256,std::min(t*256/64,(frames-1-t)*256/240));
-        int sample=(wave*envelope/256)*int(6000*level/100)/32768;
+        int sample=(wave*envelope/256)*soundPeak(level)/32768;
         pcm[2*i]=pcm[2*i+1]=int16_t(sample); phase+=step;
       }
       ok=writeFrames(pcm,n*2*sizeof(int16_t)); pos+=n;
@@ -85,7 +86,7 @@ void soundBegin() {
   es8311_clock_config_t clock={};
   clock.mclk_from_mclk_pin=true; clock.mclk_frequency=Rate*256; clock.sample_frequency=Rate;
   bool ok=codec && es8311_init(codec,&clock,ES8311_RESOLUTION_16,ES8311_RESOLUTION_16)==ESP_OK &&
-          es8311_voice_volume_set(codec,60,nullptr)==ESP_OK;
+          es8311_voice_volume_set(codec,CodecUnityVolume,nullptr)==ESP_OK;
   if(codec) es8311_delete(codec);
   stopBus();
   if(!ok) {Serial.println("Sound: ES8311 initialization failed"); return;}
