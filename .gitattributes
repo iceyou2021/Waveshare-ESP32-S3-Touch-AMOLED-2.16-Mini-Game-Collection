@@ -1,0 +1,3 @@
+* text=auto
+*.bin -text
+ota/manifest.txt text eol=lf
