@@ -1,4 +1,5 @@
 #include "games.h"
+#include "sokoban_levels.h"
 #include <algorithm>
 #include <cstring>
 #include <cmath>
@@ -9,7 +10,7 @@ uint32_t Games::random(uint32_t n) {
   return rng % n;
 }
 static const int DX[4]={0,1,0,-1}, DY[4]={-1,0,1,0};
-static const char *ROOMS[Games::Levels][Games::SH]={
+static const char *ROOMS[4][Games::SH]={
   {"########","#      #","# .    #","# $    #","# @    #","#      #","#      #","########"},
   {"########","#  .   #","#  $   #","# . $  #","#   @  #","#      #","#      #","########"},
   {"########","# .  . #","# $  $ #","#      #","#  $   #","#  .@  #","#      #","########"},
@@ -30,7 +31,7 @@ void Games::start(GameId game,int lev) {
     case GameId::Sokoban:
       level=std::max(0,std::min(lev,Levels-1)); historyCount=0; std::memset(boxes,0,sizeof(boxes));
       for(int y=0;y<SH;++y) for(int x=0;x<SW;++x) {
-        int i=y*SW+x; char c=ROOMS[level][y][x];
+        int i=y*SW+x; char c=level<4?ROOMS[level][y][x]:EXTRA_ROOMS[level-4][y][x];
         room[i]=c=='#' ? '#' : (c=='.'||c=='*'||c=='+') ? '.' : ' ';
         if(c=='$'||c=='*') boxes[i]=true;
         if(c=='@'||c=='+') player=i;

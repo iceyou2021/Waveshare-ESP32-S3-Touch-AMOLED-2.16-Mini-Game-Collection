@@ -103,6 +103,15 @@ void drawMenu(int page, const char *clock, bool connected, const MenuOrder *orde
       text(x+15,y+106,"编辑排序",32,TEXT); text(x+15,y+140,"自定义游戏顺序",20,MUTED);
       continue;
     }
+    if(slot==GameCount+1) {
+      roundRect(x,y,216,161,20,EDGE); roundRect(x+1,y+1,214,159,19,PANEL);
+      roundRect(x+12,y+12,79,70,15,mix(PANEL,BLUE,35));
+      rect(x+25,y+40,13,15,BLUE);
+      line(x+37,y+47,x+50,y+33,5,BLUE); line(x+37,y+47,x+50,y+61,5,BLUE);
+      circle(x+55,y+47,15,BLUE); circle(x+55,y+47,11,mix(PANEL,BLUE,35));
+      text(x+15,y+106,"音效设置",32,TEXT); text(x+15,y+140,"开关与音量",20,MUTED);
+      continue;
+    }
     if(slot>GameCount) {
       roundRect(x,y,216,161,20,PANEL); roundRect(x+1,y+1,214,159,19,BG);
       continue;
@@ -122,6 +131,23 @@ void drawMenu(int page, const char *clock, bool connected, const MenuOrder *orde
   roundRect(402,438,62,38,12,PANEL); arrow(433,457,Right,18,page<MenuPages-1?MINT:MUTED);
   for(int i=0;i<MenuPages;++i) circle(240-(MenuPages-1)*25/2+i*25,457,5,page==i?MINT:EDGE);
 }
+void drawSoundSettings(bool enabled,int volume,bool available) {
+  backdrop();
+  button(16,12,88,48,"返回",MUTED); center(240,36,"音效设置",32,TEXT);
+  rect(16,76,448,1,EDGE);
+  roundRect(20,96,440,320,20,PANEL);
+  text(40,131,"游戏音效",24,TEXT);
+  button(326,105,112,50,enabled?"已开启":"已关闭",enabled?MINT:MUTED,enabled);
+  char value[16]; std::snprintf(value,sizeof(value),"%d%%",volume);
+  text(40,197,"音量",24,TEXT); center(394,197,value,24,MINT);
+  roundRect(48,224,384,14,7,EDGE);
+  if(volume) roundRect(48,224,384*volume/100,14,7,BLUE);
+  circle(48+384*volume/100,231,13,TEXT);
+  button(48,259,88,46,"－",MUTED); button(344,259,88,46,"＋",MUTED);
+  button(138,324,204,58,"试听音效",BLUE,true);
+  if(!available) center(240,440,"音频接口不可用",20,CORAL);
+  else center(240,440,"设置自动保存",20,MUTED);
+}
 void drawOrderEditor(const MenuOrder &order,int page,bool saveFailed) {
   backdrop();
   button(16,12,88,48,"取消",MUTED); center(240,36,"编辑游戏顺序",32,TEXT);
@@ -130,7 +156,7 @@ void drawOrderEditor(const MenuOrder &order,int page,bool saveFailed) {
     int pos=page*4+row, y=90+row*72;
     if(pos>=GameCount) continue;
     roundRect(16,y,448,64,15,PANEL);
-    char num[8]; std::snprintf(num,sizeof(num),"%02d",pos+1);
+    char num[16]; std::snprintf(num,sizeof(num),"%02d",pos+1);
     text(28,y+32,num,20,MUTED); text(69,y+32,gameName(GameId(order.ids[pos])),24,TEXT);
     for(int d=0;d<2;d++) {
       int x=346+d*58; bool enabled=d==0?pos>0:pos<GameCount-1;
@@ -315,7 +341,7 @@ static void drawMaze(const Games &g,bool imuReady) {
       rect(xx,yy,28,28,EDGE); roundRect(xx+2,yy+2,24,23,4,rgb(0x40576e));
     } else rect(xx,yy,28,28,((x+y)&1)?PANEL:RAISED);
   }
-  int goal=MazeX+9*28+14,gy=MazeY+9*28+14;
+  int goal=MazeX+(g.mazeGoal%Games::MazeN)*28+14,gy=MazeY+(g.mazeGoal/Games::MazeN)*28+14;
   circle(goal,gy,11,GOLD); circle(goal,gy,7,PANEL); circle(goal,gy,3,GOLD);
   int bx=MazeX+int(g.mazeX*28),by=MazeY+int(g.mazeY*28);
   circle(bx,by+2,9,BLACK); circle(bx,by,8,BLUE); circle(bx-3,by-3,3,TEXT);
@@ -437,8 +463,29 @@ void drawGame(const Games &g,uint32_t best,bool imuReady) {
     default: break;
   }
 }
-void drawModal(const Games &g,Modal m) {
+void drawModal(const Games &g,Modal m,int levelPage) {
   Color *p=pixels(); if(p) for(int i=0;i<W*H;++i) p[i]=(p[i]>>1)&0x7bef;
+  if(m==Modal::Intro && (g.id==GameId::Sokoban || g.id==GameId::Maze)) {
+    int count=g.id==GameId::Sokoban?Games::Levels:Games::MazeLevels;
+    int selected=g.id==GameId::Sokoban?g.level:g.mazeLevel;
+    int pages=(count+LevelPageSize-1)/LevelPageSize;
+    levelPage=std::max(0,std::min(levelPage,pages-1));
+    roundRect(18,105,444,365,22,EDGE); roundRect(20,107,440,361,20,PANEL);
+    center(240,135,"选择关卡",32,TEXT);
+    center(240,165,g.id==GameId::Sokoban?"把所有箱子推到圆点上":"倾斜开发板或点击方向键",20,MUTED);
+    for(int i=0;i<LevelPageSize;++i) {
+      int level=levelPage*LevelPageSize+i;
+      if(level>=count) break;
+      char num[16]; std::snprintf(num,sizeof(num),"%d",level+1);
+      button(41+(i%4)*102,188+(i/4)*55,90,46,num,g.id==GameId::Sokoban?CORAL:BLUE,level==selected);
+    }
+    roundRect(41,307,80,42,12,RAISED); arrow(81,328,Left,18,levelPage?MINT:EDGE);
+    roundRect(359,307,80,42,12,RAISED); arrow(399,328,Right,18,levelPage+1<pages?MINT:EDGE);
+    char page[24]; std::snprintf(page,sizeof(page),"%d / %d",levelPage+1,pages);
+    center(240,328,page,24,MUTED);
+    button(53,391,180,58,"回菜单",MINT); button(247,391,180,58,"开始游戏",MINT,true);
+    return;
+  }
   roundRect(33,140,414,206,22,EDGE); roundRect(35,142,410,202,20,PANEL);
   const char *title="已暂停",*detail="游戏已暂停",*left="回菜单",*right="继续";
   char b[80];
@@ -449,21 +496,9 @@ void drawModal(const Games &g,Modal m) {
     static const char *help2[]={"合成 2048 后可继续挑战","吃到食物得分，避开墙壁和自己","使用右侧按钮也可操作","把所有箱子推到圆点上",
       "配对成功后牌会保留","也可切换标记模式","连成一线即可获胜","接住弹球，清除所有砖块",
       "可校准水平位置或点击方向键","共 5 轮，抢跑会结束本局","翻转更多棋子即可获胜","用四个数字计算出 24","共 20 拍，圆环收缩时点击"};
-    bool levelSelect=g.id==GameId::Sokoban || g.id==GameId::Maze;
-    center(240,166,levelSelect?"选择关卡":"玩法说明",32,TEXT);
-    if(levelSelect) {
-      center(240,202,help1[int(g.id)],20,MUTED);
-      int count=g.id==GameId::Sokoban?Games::Levels:Games::MazeLevels;
-      int selected=g.id==GameId::Sokoban?g.level:g.mazeLevel;
-      int left=240-(count*70+(count-1)*12)/2;
-      for(int i=0;i<count;++i) {
-        char n[16]; std::snprintf(n,sizeof(n),"%d",i+1);
-        button(left+i*82,220,70,35,n,CORAL,i==selected);
-      }
-    } else {
-      center(240,209,help1[int(g.id)],20,MUTED);
-      center(240,236,help2[int(g.id)],20,MUTED);
-    }
+    center(240,166,"玩法说明",32,TEXT);
+    center(240,209,help1[int(g.id)],20,MUTED);
+    center(240,236,help2[int(g.id)],20,MUTED);
     button(53,263,180,58,"回菜单",MINT); button(247,263,180,58,"开始游戏",MINT,true);
     return;
   }

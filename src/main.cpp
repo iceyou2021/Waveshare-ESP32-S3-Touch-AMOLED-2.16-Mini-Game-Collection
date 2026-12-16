@@ -15,6 +15,7 @@
 #include "views.h"
 #include "menu_order.h"
 #include "arcade_network.h"
+#include "arcade_sound.h"
 
 // Waveshare ESP32-S3-Touch-AMOLED-2.16, fixed portrait orientation.
 static constexpr int LCD_CS=12, LCD_CLK=38, LCD_RST=39;
@@ -28,11 +29,12 @@ static Preferences prefs;
 static Games game;
 static MenuOrder menuOrder, draftOrder;
 static uint32_t best[GameCount]={};
-static bool inGame=false, netOpen=false, editing=false, editSaveFailed=false, dirty=true, touchReady=false, prefsReady=false, imuReady=false;
+static bool inGame=false, netOpen=false, editing=false, soundOpen=false, soundOn=true, editSaveFailed=false, dirty=true, touchReady=false, prefsReady=false, imuReady=false;
+static int soundVolume=40;
 static char menuClock[6]="--:--";
 static uint32_t lastClockCheck=0;
 static bool otaConfirmed=false;
-static int page=0, editPage=0;
+static int page=0, editPage=0, levelPage=0;
 static Modal modal=Modal::None;
 static volatile bool irqPending=false;
 static uint32_t lastTick=0,lastFrame=0,lastDynamic=0,lastRetry=0,pausedAt=0,lastImu=0;
@@ -63,8 +65,10 @@ static void saveBest() {
 }
 static void enterGame(GameId id,int level=0,bool intro=false) {
   game.start(id,level); inGame=true;
+  levelPage=level/LevelPageSize;
   int pos=menuOrder.position(id); if(pos>=0) page=pos/4;
   modal=intro?Modal::Intro:Modal::None;
+  if(!intro) soundPlay(id,SoundEvent::Start);
   lastTick=lastDynamic=millis(); dirty=true;
 }
 static void menu() {
@@ -78,6 +82,7 @@ static void syncResult() {
 static void openModal(Modal m) {modal=m; pausedAt=millis(); dirty=true;}
 static void resumeGame() {
   uint32_t now=millis();
+  if(modal==Modal::Intro) soundPlay(game.id,SoundEvent::Start);
   if(modal==Modal::Pause || modal==Modal::Restart) game.shiftClock(now-pausedAt);
   modal=Modal::None; lastTick=now; dirty=true;
 }
@@ -86,6 +91,7 @@ static void resumeGame() {
 static void enterStandby() {
   if(!networkCanSuspend()) return;
   if(inGame && modal==Modal::None) openModal(Modal::Pause);
+  soundSuspend();
   display.displayOff();
   networkSuspend();
   netOpen=false;
@@ -107,6 +113,7 @@ static void enterStandby() {
   while(digitalRead(KEY)==LOW) delay(10);
   delay(35);
   display.displayOn(); display.setBrightness(145);
+  soundResume();
   finger=Gesture{}; takeInterrupt();
   lastTick=lastDynamic=millis(); dirty=true;
 }
@@ -152,13 +159,39 @@ static int tetrisButton(int x,int y) {
   if(inside(x,y,340,352,124,64)) return 4;
   return -1;
 }
+static void setSoundSettings(bool on,int volume) {
+  soundOn=on; soundVolume=std::max(0,std::min(100,volume));
+  soundConfigure(soundOn,soundVolume);
+  if(prefsReady) {prefs.putBool("soundOn",soundOn); prefs.putUChar("soundVol",soundVolume);}
+  dirty=true;
+}
+static void soundSlider(int x) {
+  int volume=std::max(0,std::min(10,(x-48+19)/38))*10;
+  setSoundSettings(soundOn,volume); soundPlay(GameId::Count,SoundEvent::Select);
+}
+static void soundSettingsTap(int x,int y) {
+  if(inside(x,y,16,12,88,48)) {soundOpen=false; dirty=true;}
+  else if(inside(x,y,326,105,112,50)) {
+    setSoundSettings(!soundOn,soundVolume); soundPlay(GameId::Count,SoundEvent::Select);
+  } else if(inside(x,y,32,208,416,46)) soundSlider(x);
+  else if(inside(x,y,48,259,88,46)) {setSoundSettings(soundOn,soundVolume-10); soundPlay(GameId::Count,SoundEvent::Select);}
+  else if(inside(x,y,344,259,88,46)) {setSoundSettings(soundOn,soundVolume+10); soundPlay(GameId::Count,SoundEvent::Select);}
+  else if(inside(x,y,138,324,204,58)) soundPlay(GameId::Count,SoundEvent::Start);
+}
 static void modalTap(int x,int y) {
-  if(modal==Modal::Intro && (game.id==GameId::Sokoban || game.id==GameId::Maze) && y>=220 && y<255) {
+  if(modal==Modal::Intro && (game.id==GameId::Sokoban || game.id==GameId::Maze)) {
     int count=game.id==GameId::Sokoban?Games::Levels:Games::MazeLevels;
-    int left=240-(count*70+(count-1)*12)/2;
-    for(int i=0;i<count;++i) if(x>=left+i*82 && x<left+70+i*82) {
-      game.start(game.id,i); dirty=true; return;
+    for(int i=0;i<LevelPageSize;++i) if(inside(x,y,41+(i%4)*102,188+(i/4)*55,90,46)) {
+      int level=levelPage*LevelPageSize+i;
+      if(level<count) {game.start(game.id,level); dirty=true;}
+      return;
     }
+    int pages=(count+LevelPageSize-1)/LevelPageSize;
+    if(inside(x,y,41,307,80,42)) {levelPage=std::max(0,levelPage-1); dirty=true;}
+    else if(inside(x,y,359,307,80,42)) {levelPage=std::min(pages-1,levelPage+1); dirty=true;}
+    else if(inside(x,y,53,391,180,58)) menu();
+    else if(inside(x,y,247,391,180,58)) {if(game.id==GameId::Maze) calibrate(); resumeGame();}
+    return;
   }
   bool left=inside(x,y,53,263,180,58),right=inside(x,y,247,263,180,58);
   if(!left&&!right) return;
@@ -182,14 +215,17 @@ static void modalTap(int x,int y) {
   }
 }
 static void tap(int x,int y,bool longPress) {
+  if(soundOpen) {soundSettingsTap(x,y); return;}
   if(editing) {editorTap(x,y); return;}
   if(netOpen) {if(networkTap(x,y)) {networkSuspend(); netOpen=false;} dirty=true; return;}
   if(!inGame) {
     if(inside(x,y,332,8,134,58)) {networkOpen(); netOpen=true; dirty=true; return;}
     for(int k=0;k<4;++k) {
       int slot=page*4+k;
-      if(slot<=GameCount && inside(x,y,16+(k%2)*232,90+(k/2)*173,216,161)) {
+      if(slot<=GameCount+1 && inside(x,y,16+(k%2)*232,90+(k/2)*173,216,161)) {
+        soundPlay(GameId::Count,SoundEvent::Select);
         if(slot==GameCount) {draftOrder=menuOrder; editPage=0; editSaveFailed=false; editing=true; dirty=true;}
+        else if(slot==GameCount+1) {soundOpen=true; dirty=true;}
         else enterGame(GameId(menuOrder.ids[slot]),0,true);
         return;
       }
@@ -235,7 +271,7 @@ static void tap(int x,int y,bool longPress) {
       if(inside(x,y,340,76,124,36) && imuReady) calibrate();
       else if(y>=438 && y<476) {
         const int xs[]={74,160,246,332},dirs[]={Left,Up,Down,Right};
-        for(int i=0;i<4;++i) if(x>=xs[i] && x<xs[i]+74) game.mazeNudge(dirs[i]);
+        for(int i=0;i<4;++i) if(x>=xs[i] && x<xs[i]+74) {game.mazeNudge(dirs[i]); soundPlay(game.id,SoundEvent::Move);}
       } break;
     }
     case GameId::Reversi:
@@ -254,6 +290,7 @@ static void tap(int x,int y,bool longPress) {
   dirty=true; syncResult();
 }
 static void swipe(int dx,int dy,int sx,int sy) {
+  if(soundOpen) {if(sy>=205 && sy<255) soundSlider(sx+dx); return;}
   if(editing) {
     if(abs(dx)>abs(dy)) {editPage=std::max(0,std::min(MenuPages-1,editPage+(dx<0?1:-1))); dirty=true;}
     return;
@@ -266,7 +303,7 @@ static void swipe(int dx,int dy,int sx,int sy) {
     case GameId::Merge: game.mergeMove(d); break;
     case GameId::Snake: game.snakeTurn(d); break;
     case GameId::Sokoban: game.warehouseMove(d); break;
-    case GameId::Maze: game.mazeNudge(d); break;
+    case GameId::Maze: game.mazeNudge(d); soundPlay(game.id,SoundEvent::Move); break;
     case GameId::Tetris: {
       int n=std::max(1,std::min(4,(abs(dx)>abs(dy)?abs(dx):abs(dy))/30));
       if(d==Up) game.tetrisAction(1);
@@ -351,10 +388,15 @@ void setup() {
     if(prefs.getBytes("menuorder",stored.ids,sizeof(stored.ids))==sizeof(stored.ids) && stored.valid()) menuOrder=stored;
   }
   if(prefsReady) for(int i=0;i<8;++i) {char key[8]; snprintf(key,sizeof(key),"b%d",i); best[i]=prefs.getUInt(key,0);}
+  if(prefsReady) {soundOn=prefs.getBool("soundOn",true); soundVolume=std::min(100,int(prefs.getUChar("soundVol",40)));}
   networkBegin(); clockText(menuClock);
+  soundBegin(); soundConfigure(soundOn,soundVolume);
   game.seed(esp_random()); lastTick=lastDynamic=millis();
 }
 void loop() {
+  bool trackSound=inGame && modal==Modal::None;
+  SoundSnapshot before;
+  if(trackSound) before=soundSnapshot(game);
   uint32_t now=millis(), dt=now-lastTick; lastTick=now;
   if(networkTick() && !inGame) dirty=true;
   if(now-lastClockCheck>=500) {
@@ -412,9 +454,11 @@ void loop() {
     if(game.id==GameId::Rhythm && game.rhythmRunning && now-lastDynamic>=33) {dirty=true; lastDynamic=now;}
     if(game.id==GameId::Maze && now-lastDynamic>=250) {dirty=true; lastDynamic=now;}
   }
+  if(trackSound && inGame && before.id==game.id) soundPlay(game.id,soundChange(before,soundSnapshot(game)));
   if(dirty && now-lastFrame>=25) {
-    if(inGame) {drawGame(game,best[int(game.id)],imuReady); if(modal!=Modal::None) drawModal(game,modal);}
+    if(inGame) {drawGame(game,best[int(game.id)],imuReady); if(modal!=Modal::None) drawModal(game,modal,levelPage);}
     else if(editing) drawOrderEditor(draftOrder,editPage,editSaveFailed);
+    else if(soundOpen) drawSoundSettings(soundOn,soundVolume,soundAvailable());
     else if(netOpen) drawNetwork(networkView());
     else drawMenu(page,menuClock,networkView().connected,&menuOrder);
     display.draw16bitRGBBitmap(0,0,ui::pixels(),480,480);

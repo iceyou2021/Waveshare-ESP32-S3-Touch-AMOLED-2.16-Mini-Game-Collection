@@ -1,0 +1,4 @@
+ES8311 driver from Waveshare's ESP32-S3-Touch-AMOLED-2.16 Arduino example.
+https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.16/tree/main/examples/arduino/07_ES8311
+Copyright 2015-2022 Espressif Systems (Shanghai) CO LTD
+Licensed under the Apache License, Version 2.0.

@@ -3,8 +3,8 @@
 
 enum class GameId : uint8_t { Merge, Snake, Tetris, Sokoban, Memory, Mines, TicTacToe, Breakout,
                              Maze, Reaction, Reversi, TwentyFour, Rhythm, Count };
-// The final menu card opens the order editor.
-constexpr int GameCount=int(GameId::Count), MenuPages=(GameCount+1+3)/4;
+// The final cards open the order editor and sound settings.
+constexpr int GameCount=int(GameId::Count), MenuPages=(GameCount+2+3)/4;
 enum class Result : uint8_t { Playing, Lost, Won };
 enum Direction : int { Up=0, Right=1, Down=2, Left=3 };
 
@@ -36,7 +36,7 @@ struct Games {
   bool pieceCell(int type,int rot,int x,int y) const;
   bool tetrisAction(int action); // 0 left, 1 rotate, 2 right, 3 down, 4 hard drop
 
-  static constexpr int SW=8, SH=8, Levels=4;
+  static constexpr int SW=8, SH=8, Levels=16;
   char room[SW*SH] = {};
   bool boxes[SW*SH] = {};
   int player=0, level=0;
@@ -70,10 +70,10 @@ struct Games {
   void paddle(float x);
   void launch();
 
-  static constexpr int MazeN=11, MazeLevels=3;
+  static constexpr int MazeN=11, MazeLevels=12;
   bool mazeWall[MazeN*MazeN]={};
   float mazeX=1.5f,mazeY=1.5f,mazeVX=0,mazeVY=0,tiltX=0,tiltY=0;
-  int mazeLevel=0;
+  int mazeLevel=0, mazeGoal=108;
   void mazeTilt(float x,float y);
   void mazeNudge(int dir);
 

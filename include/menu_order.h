@@ -1,7 +1,7 @@
 #pragma once
 #include "games.h"
 
-// The editor card is fixed at the end and is never stored in this permutation.
+// Settings cards follow the games and are never stored in this permutation.
 struct MenuOrder {
   uint8_t ids[GameCount];
   void reset();

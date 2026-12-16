@@ -7,12 +7,12 @@
 
 static const int EX[4]={0,1,0,-1}, EY[4]={-1,0,1,0};
 
-// Generate a perfect maze by visiting every odd-coordinate cell once.
-static void makeMaze(bool *wall,int n,int level) {
+// Visit every odd-coordinate cell, then add the configured number of loops.
+static void makeMaze(bool *wall,int n,int level,int start) {
   std::fill_n(wall,n*n,true);
   uint32_t seed=0x739a51u+uint32_t(level)*0x195a31u;
   auto rand4=[&](int m) {seed^=seed<<13; seed^=seed>>17; seed^=seed<<5; return int(seed%uint32_t(m));};
-  int stack[25],top=0; stack[top++]=n+1; wall[n+1]=false;
+  int stack[25],top=0; stack[top++]=start; wall[start]=false;
   while(top) {
     int p=stack[top-1],x=p%n,y=p/n,candidates[4],count=0;
     for(int d=0;d<4;++d) {
@@ -23,12 +23,44 @@ static void makeMaze(bool *wall,int n,int level) {
     int d=candidates[rand4(count)], q=(y+EY[d]*2)*n+x+EX[d]*2;
     wall[(y+EY[d])*n+x+EX[d]]=false; wall[q]=false; stack[top++]=q;
   }
+  static const int loops[Games::MazeLevels]={0,0,0,0,1,1,2,2,3,0,2,4};
+  for(int k=0;k<loops[level];++k) {
+    int candidates[40],count=0;
+    for(int y=1;y<n-1;++y) for(int x=1;x<n-1;++x) {
+      int p=y*n+x;
+      if(!wall[p] || ((x&1)==(y&1))) continue;
+      bool horizontal=(x&1)==0;
+      if(horizontal ? (!wall[p-1] && !wall[p+1]) : (!wall[p-n] && !wall[p+n])) candidates[count++]=p;
+    }
+    if(count) wall[candidates[rand4(count)]]=false;
+  }
+}
+static int farthestGoal(const bool *wall,int n,int start) {
+  int distance[Games::MazeN*Games::MazeN],queue[Games::MazeN*Games::MazeN];
+  std::fill_n(distance,n*n,-1); int head=0,tail=0,best=start;
+  distance[start]=0; queue[tail++]=start;
+  while(head<tail) {
+    int p=queue[head++],x=p%n,y=p/n;
+    if((x&1) && (y&1) && distance[p]>distance[best]) best=p;
+    for(int d=0;d<4;++d) {
+      int xx=x+EX[d],yy=y+EY[d];
+      if(xx<0 || yy<0 || xx>=n || yy>=n) continue;
+      int q=yy*n+xx;
+      if(!wall[q] && distance[q]<0) {distance[q]=distance[p]+1; queue[tail++]=q;}
+    }
+  }
+  return best;
 }
 void Games::startExtra(int lev) {
   switch(id) {
-    case GameId::Maze:
-      mazeLevel=std::max(0,std::min(lev,MazeLevels-1)); makeMaze(mazeWall,MazeN,mazeLevel);
-      mazeX=mazeY=1.5f; mazeVX=mazeVY=tiltX=tiltY=0; break;
+    case GameId::Maze: {
+      mazeLevel=std::max(0,std::min(lev,MazeLevels-1));
+      static const int starts[MazeLevels]={12,12,12,108,20,100,60,12,108,20,100,60};
+      int start=starts[mazeLevel]; makeMaze(mazeWall,MazeN,mazeLevel,start);
+      mazeGoal=mazeLevel<3?108:farthestGoal(mazeWall,MazeN,start);
+      mazeX=float(start%MazeN)+0.5f; mazeY=float(start/MazeN)+0.5f;
+      mazeVX=mazeVY=tiltX=tiltY=0; break;
+    }
     case GameId::Reaction:
       reactionState=0; reactionRound=0; reactionArmed=false; reactionLast=0;
       std::memset(reactionTimes,0,sizeof(reactionTimes)); break;
@@ -72,7 +104,7 @@ void Games::mazeStep(float dt) {
   if(mazeFits(nx,mazeY)) mazeX=nx; else mazeVX=0;
   float ny=mazeY+mazeVY*dt;
   if(mazeFits(mazeX,ny)) mazeY=ny; else mazeVY=0;
-  float dx=mazeX-(MazeN-1.5f),dy=mazeY-(MazeN-1.5f);
+  float dx=mazeX-(float(mazeGoal%MazeN)+0.5f),dy=mazeY-(float(mazeGoal/MazeN)+0.5f);
   if(dx*dx+dy*dy<0.12f) result=Result::Won;
 }
 

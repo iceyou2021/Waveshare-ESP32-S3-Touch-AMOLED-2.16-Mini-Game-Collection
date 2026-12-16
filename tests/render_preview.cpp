@@ -25,6 +25,11 @@ int main(int argc,char **argv) {
   }
   MenuOrder order; order.reset();
   drawOrderEditor(order,0); save(argv[1],"editor");
+  drawSoundSettings(true,40,true); save(argv[1],"sound-settings");
+  Games levels; levels.start(GameId::Sokoban,11);
+  drawGame(levels,0); drawModal(levels,Modal::Intro,1); save(argv[1],"sokoban-levels");
+  levels.start(GameId::Maze,9);
+  drawGame(levels,0); drawModal(levels,Modal::Intro,1); save(argv[1],"maze-levels");
   const char *names[]={"2048","snake","tetris","sokoban","memory","mines","tic-tac-toe","breakout",
                        "maze","reaction","reversi","twenty-four","rhythm"};
   for(int i=0;i<GameCount;++i) {

@@ -3,10 +3,12 @@
 #include "menu_order.h"
 
 enum class Modal { None, Intro, Pause, Restart, Result };
+constexpr int LevelPageSize=8;
 void drawMenu(int page, const char *clock="--:--", bool connected=false, const MenuOrder *order=nullptr);
 void drawOrderEditor(const MenuOrder &order,int page,bool saveFailed=false);
+void drawSoundSettings(bool enabled,int volume,bool available);
 void drawGame(const Games &g, uint32_t best, bool imuReady=true);
-void drawModal(const Games &g, Modal modal);
+void drawModal(const Games &g, Modal modal, int levelPage=0);
 const char *gameName(GameId id);
 
 // Shared grid geometry for drawing and touch hit testing.

@@ -87,16 +87,20 @@ static void testBreakout() {
 }
 static void testMaze() {
   Games g;
+  bool maps[Games::MazeLevels][Games::MazeN*Games::MazeN];
   for(int level=0;level<Games::MazeLevels;++level) {
     g.start(GameId::Maze,level);
-    bool seen[121]={}; int q[121],h=0,t=0; q[t++]=12; seen[12]=true;
+    std::memcpy(maps[level],g.mazeWall,sizeof(g.mazeWall));
+    for(int prev=0;prev<level;++prev) assert(std::memcmp(maps[prev],maps[level],sizeof(g.mazeWall))!=0);
+    int start=int(g.mazeY)*Games::MazeN+int(g.mazeX);
+    bool seen[121]={}; int q[121],h=0,t=0; q[t++]=start; seen[start]=true;
     while(h<t) {int p=q[h++]; const int delta[]={-11,1,11,-1};
       for(int d:delta) {int n=p+d; if(n>=0&&n<121&&!g.mazeWall[n]&&!seen[n]) {seen[n]=true; q[t++]=n;}}
     }
-    assert(seen[108] && t==49);
+    assert(seen[g.mazeGoal] && t>=49 && !g.mazeWall[g.mazeGoal]);
     g.mazeTilt(1,0); for(int j=0;j<10;++j) g.advance(100);
-    assert(g.mazeX>1.5f || g.mazeY>1.5f || g.mazeVX==0);
-    g.mazeX=g.mazeY=9.5f; g.mazeTilt(0,0); g.advance(10); assert(g.result==Result::Won);
+    g.mazeX=float(g.mazeGoal%Games::MazeN)+0.5f; g.mazeY=float(g.mazeGoal/Games::MazeN)+0.5f;
+    g.mazeTilt(0,0); g.advance(10); assert(g.result==Result::Won);
   }
 }
 static void testReaction() {

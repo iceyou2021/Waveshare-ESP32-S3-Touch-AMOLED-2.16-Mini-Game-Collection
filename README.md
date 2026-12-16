@@ -13,18 +13,26 @@
 | 2048 | 四方向滑动合并，达到 2048 后可继续游玩 |
 | 贪吃蛇 | 滑动改变方向，吃食物并避开墙壁和蛇身 |
 | 俄罗斯方块 | 点击方向、旋转、下移和落下按钮；也支持滑动 |
-| 推箱子 | 选择四个关卡之一，滑动或点击方向按钮，可撤销 |
+| 推箱子 | 选择 16 个关卡之一，滑动或点击方向按钮，可撤销 |
 | 记忆翻牌 | 点击翻牌，找出八组图案 |
 | 扫雷 | 点击翻开，长按标记，也可切换标记模式 |
 | 井字棋 | 点击空格，与电脑对战 |
 | 打砖块 | 左右拖动挡板，轻触发球 |
-| 重力迷宫 | 倾斜开发板控制小球，支持校准、方向按钮和三个关卡 |
+| 重力迷宫 | 倾斜开发板控制小球，支持校准、方向按钮和 12 个关卡 |
 | 反应力挑战 | 等画面变绿后立即点击，完成五轮并查看平均用时 |
 | 黑白棋 | 点击亮点落子，执黑与电脑对战，自动处理跳过回合 |
 | 二十四点 | 依次选择数字、运算符和第二个数字，可撤销、换题和查看原题解 |
 | 节奏点击 | 在圆环收缩时点击对应区域，完成二十拍；提供视觉节拍 |
 
 进入游戏会显示玩法说明。游戏顶部可暂停返回菜单或重新开始。2048 和贪吃蛇的最高分保存在设备的 NVS 中。
+
+## v6 关卡和音效
+
+推箱子保留原有四关，新增 12 关。所有地图均通过电脑求解验证。重力迷宫共有 12 关，新增不同起点、出口和带环路的地图。两款游戏的选关界面支持翻页。
+
+十三款游戏均提供简短操作或结果音效。进入主菜单最后一页，点击“音效设置”，可开启或关闭音效、调节 0–100% 音量并试听。设置保存在 NVS 中。待机时停止音频输出。
+
+音频通过板载 ES8311 和扬声器功放输出。驱动参考微雪的 [ES8311 示例](https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-2.16/tree/main/examples/arduino/07_ES8311)，许可见 [lib/ES8311/LICENSE](lib/ES8311/LICENSE)。v6 已完成编译和电脑测试，实际扬声器音量与音质需要在开发板上试听确认。
 
 ## v4 待机和菜单排序
 
@@ -36,16 +44,16 @@ v3 在正常运行时保持 Wi-Fi 连接并尝试自动重连。v4 只在进入�
 
 ## 烧录现成固件
 
-推荐首次安装 [v5 合并固件](firmware/pocket-arcade-v5-merged.bin)，包含十三款游戏、菜单时钟、在线升级、待机和排序。旧版镜像仍保留。合并镜像从地址 `0x0` 写入，包含引导程序、分区表和应用程序。烧录会覆盖原固件及镜像范围内的 NVS 数据，请先备份需要的数据。
+推荐首次安装 [v6 合并固件](firmware/pocket-arcade-v6-merged.bin)，包含十三款游戏、菜单时钟、在线升级、待机、排序和音效。旧版镜像仍保留。合并镜像从地址 `0x0` 写入，包含引导程序、分区表和应用程序。烧录会覆盖原固件及镜像范围内的 NVS 数据，请先备份需要的数据。
 
 在电脑安装 Python 和 esptool 5，连接支持数据传输的 USB 线，找到设备的串口后运行以下命令。将 `COM5` 换成实际端口。
 
 ```powershell
 python -m pip install "esptool>=5,<6"
-python -m esptool --chip esp32s3 --port COM5 write-flash 0x0 firmware/pocket-arcade-v5-merged.bin
+python -m esptool --chip esp32s3 --port COM5 write-flash 0x0 firmware/pocket-arcade-v6-merged.bin
 ```
 
-若无法连接，可按住 BOOT、短按复位，再松开 BOOT 后重试。烧录完成后复位设备。在线升级使用 [v5 app.bin](firmware/pocket-arcade-v5-app.bin)。
+若无法连接，可按住 BOOT、短按复位，再松开 BOOT 后重试。烧录完成后复位设备。在线升级使用 [v6 app.bin](firmware/pocket-arcade-v6-app.bin)。
 
 ## 联网、时钟和 OTA
 
@@ -62,18 +70,18 @@ python -m esptool --chip esp32s3 --port COM5 write-flash 0x0 firmware/pocket-arc
 
 ## 发布后续版本
 
-本仓库的 `main` 分支提供公开的原始文件地址。每次发布时修改 `include/ota_manifest.h` 中的 `FirmwareVersion` 为递增整数，例如从 5 改为 6，再运行：
+本仓库的 `main` 分支提供公开的原始文件地址。每次发布时修改 `include/ota_manifest.h` 中的 `FirmwareVersion` 为递增整数，例如从 6 改为 7，再运行：
 
 ```powershell
 ./scripts/build.ps1
 git add include src scripts tests firmware ota
-git commit -m "Release v6"
+git commit -m "Release v7"
 git push origin main
 ```
 
 有其他源码改动时一并提交。构建脚本会生成应用镜像、分段目录、合并镜像及 `ota/manifest.txt`，并写入应用镜像的大小和 SHA-256。升级使用 `app.bin`，请勿在清单中填写合并镜像。设备会跳过版本号相同或更低的清单。网络访问 GitHub 原始文件的可用性取决于所在网络。
 
-v5 清单通过 jsDelivr 的 GitHub 镜像下载应用及分段文件，并校验 SHA-256。清单仍由 GitHub 托管。构建默认使用 GitHub 原始文件地址，也可用 `-OtaImageUrl https://...` 指定镜像地址。使用 jsDelivr 时，建议在上传镜像和分段文件后，将清单中的地址固定到包含这些文件的提交 SHA，再单独提交清单。这样可以避免分支缓存影响升级。
+v6 清单通过 jsDelivr 的 GitHub 镜像下载应用及分段文件，并校验 SHA-256。构建默认使用 GitHub 原始文件地址，也可用 `-OtaImageUrl https://...` 指定镜像地址。使用 jsDelivr 时，建议在上传镜像和分段文件后，将清单中的地址固定到包含这些文件的提交 SHA，再单独提交清单。这样可以避免分支缓存影响升级。
 
 ## 从源码构建
 
@@ -98,6 +106,6 @@ python tests/check_levels.py
 python tests/check_puzzles.py
 ```
 
-测试包含推箱子地图可解性、迷宫连通性、24 点精确题解、节奏判定和菜单排序。`tests/render_preview.cpp` 可用电脑编译器运行并生成界面预览。重力迷宫使用 QMI8658 加速度计，进入时自动记录当前位置，游戏内可再次校准。传感器不可用时可用方向按钮。v4 的待机、唤醒和联网仍需实板验证。
+测试包含推箱子地图可解性、迷宫连通性和唯一性、音效事件、24 点精确题解、节奏判定和菜单排序。`tests/render_preview.cpp` 可用电脑编译器运行并生成界面预览。重力迷宫使用 QMI8658 加速度计，进入时自动记录当前位置，游戏内可再次校准。传感器不可用时可用方向按钮。音频输出仍需实板试听验证。
 
 硬件引脚与屏幕初始化参考 [微雪官方资料](https://docs.waveshare.net/ESP32-S3-Touch-AMOLED-2.16/)。
