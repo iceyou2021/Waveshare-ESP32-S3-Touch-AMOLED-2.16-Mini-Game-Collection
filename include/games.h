@@ -3,7 +3,8 @@
 
 enum class GameId : uint8_t { Merge, Snake, Tetris, Sokoban, Memory, Mines, TicTacToe, Breakout,
                              Maze, Reaction, Reversi, TwentyFour, Rhythm, Count };
-constexpr int GameCount=int(GameId::Count), MenuPages=(GameCount+3)/4;
+// The final menu card opens the order editor.
+constexpr int GameCount=int(GameId::Count), MenuPages=(GameCount+1+3)/4;
 enum class Result : uint8_t { Playing, Lost, Won };
 enum Direction : int { Up=0, Right=1, Down=2, Left=3 };
 

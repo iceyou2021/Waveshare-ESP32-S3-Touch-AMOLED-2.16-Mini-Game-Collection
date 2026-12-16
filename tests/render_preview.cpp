@@ -23,6 +23,8 @@ int main(int argc,char **argv) {
     char name[16]; std::snprintf(name,sizeof(name),"menu-%d",page+1);
     drawMenu(page,"12:34",true); save(argv[1],name);
   }
+  MenuOrder order; order.reset();
+  drawOrderEditor(order,0); save(argv[1],"editor");
   const char *names[]={"2048","snake","tetris","sokoban","memory","mines","tic-tac-toe","breakout",
                        "maze","reaction","reversi","twenty-four","rhythm"};
   for(int i=0;i<GameCount;++i) {

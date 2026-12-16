@@ -7,10 +7,13 @@
 #include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <esp_ota_ops.h>
+#include <esp_sleep.h>
+#include <driver/gpio.h>
 #include <cstring>
 #include "ui.h"
 #include "games.h"
 #include "views.h"
+#include "menu_order.h"
 #include "arcade_network.h"
 
 // Waveshare ESP32-S3-Touch-AMOLED-2.16, fixed portrait orientation.
@@ -23,12 +26,13 @@ static TouchDrvCSTXXX touch;
 static SensorQMI8658 imu;
 static Preferences prefs;
 static Games game;
+static MenuOrder menuOrder, draftOrder;
 static uint32_t best[GameCount]={};
-static bool inGame=false, netOpen=false, dirty=true, touchReady=false, prefsReady=false, imuReady=false;
+static bool inGame=false, netOpen=false, editing=false, editSaveFailed=false, dirty=true, touchReady=false, prefsReady=false, imuReady=false;
 static char menuClock[6]="--:--";
 static uint32_t lastClockCheck=0;
 static bool otaConfirmed=false;
-static int page=0;
+static int page=0, editPage=0;
 static Modal modal=Modal::None;
 static volatile bool irqPending=false;
 static uint32_t lastTick=0,lastFrame=0,lastDynamic=0,lastRetry=0,pausedAt=0,lastImu=0;
@@ -58,7 +62,9 @@ static void saveBest() {
   }
 }
 static void enterGame(GameId id,int level=0,bool intro=false) {
-  game.start(id,level); inGame=true; page=int(id)/4; modal=intro?Modal::Intro:Modal::None;
+  game.start(id,level); inGame=true;
+  int pos=menuOrder.position(id); if(pos>=0) page=pos/4;
+  modal=intro?Modal::Intro:Modal::None;
   lastTick=lastDynamic=millis(); dirty=true;
 }
 static void menu() {
@@ -74,6 +80,53 @@ static void resumeGame() {
   uint32_t now=millis();
   if(modal==Modal::Pause || modal==Modal::Restart) game.shiftClock(now-pausedAt);
   modal=Modal::None; lastTick=now; dirty=true;
+}
+// Light sleep retains game state. Wi-Fi is stopped during standby and restored
+// on wake; an active OTA operation must finish before entering standby.
+static void enterStandby() {
+  if(!networkCanSuspend()) return;
+  if(inGame && modal==Modal::None) openModal(Modal::Pause);
+  display.displayOff();
+  networkSuspend();
+  netOpen=false;
+  while(digitalRead(KEY)==LOW) delay(10);
+  delay(35);
+  bool wakeReady=gpio_wakeup_enable(GPIO_NUM_18,GPIO_INTR_LOW_LEVEL)==ESP_OK &&
+                 esp_sleep_enable_gpio_wakeup()==ESP_OK;
+  if(wakeReady) {
+    while(true) {
+      esp_err_t result=esp_light_sleep_start();
+      if(result!=ESP_OK) {wakeReady=false; break;}
+      if(esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_GPIO) break;
+    }
+  }
+  // Keep the screen off and wait for KEY if the sleep API is unavailable.
+  if(!wakeReady) while(digitalRead(KEY)!=LOW) delay(20);
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_GPIO);
+  gpio_wakeup_disable(GPIO_NUM_18);
+  while(digitalRead(KEY)==LOW) delay(10);
+  delay(35);
+  display.displayOn(); display.setBrightness(145);
+  finger=Gesture{}; takeInterrupt();
+  lastTick=lastDynamic=millis(); dirty=true;
+}
+static void editorTap(int x,int y) {
+  if(inside(x,y,16,12,88,48)) {editing=false; dirty=true; return;}
+  if(inside(x,y,376,12,88,48)) {draftOrder.reset(); editPage=0; editSaveFailed=false; dirty=true; return;}
+  for(int row=0;row<4;row++) {
+    int pos=editPage*4+row, yy=90+row*72;
+    if(pos>=GameCount) continue;
+    int dir=inside(x,y,346,yy+7,50,50)?-1:inside(x,y,404,yy+7,50,50)?1:0;
+    if(dir && draftOrder.move(pos,dir)) {editPage=(pos+dir)/4; editSaveFailed=false; dirty=true; return;}
+  }
+  if(inside(x,y,16,382,62,38)) {editPage=std::max(0,editPage-1); dirty=true;}
+  if(inside(x,y,402,382,62,38)) {editPage=std::min(MenuPages-1,editPage+1); dirty=true;}
+  if(inside(x,y,92,430,296,46)) {
+    if(prefsReady && prefs.putBytes("menuorder",draftOrder.ids,sizeof(draftOrder.ids))==sizeof(draftOrder.ids)) {
+      menuOrder=draftOrder; editing=false; page=0;
+    } else editSaveFailed=true;
+    dirty=true;
+  }
 }
 static void calibrate() {zeroX=rawX; zeroY=rawY; game.mazeTilt(0,0); dirty=true;}
 static int gameLevel() {return game.id==GameId::Maze?game.mazeLevel:game.id==GameId::Sokoban?game.level:0;}
@@ -129,13 +182,16 @@ static void modalTap(int x,int y) {
   }
 }
 static void tap(int x,int y,bool longPress) {
-  if(netOpen) {if(networkTap(x,y)) netOpen=false; dirty=true; return;}
+  if(editing) {editorTap(x,y); return;}
+  if(netOpen) {if(networkTap(x,y)) {networkSuspend(); netOpen=false;} dirty=true; return;}
   if(!inGame) {
     if(inside(x,y,332,8,134,58)) {networkOpen(); netOpen=true; dirty=true; return;}
     for(int k=0;k<4;++k) {
-      int id=page*4+k;
-      if(id<GameCount && inside(x,y,16+(k%2)*232,90+(k/2)*173,216,161)) {
-        enterGame(GameId(id),0,true); return;
+      int slot=page*4+k;
+      if(slot<=GameCount && inside(x,y,16+(k%2)*232,90+(k/2)*173,216,161)) {
+        if(slot==GameCount) {draftOrder=menuOrder; editPage=0; editSaveFailed=false; editing=true; dirty=true;}
+        else enterGame(GameId(menuOrder.ids[slot]),0,true);
+        return;
       }
     }
     if(inside(x,y,16,434,70,46)) {page=std::max(0,page-1); dirty=true;}
@@ -198,6 +254,10 @@ static void tap(int x,int y,bool longPress) {
   dirty=true; syncResult();
 }
 static void swipe(int dx,int dy,int sx,int sy) {
+  if(editing) {
+    if(abs(dx)>abs(dy)) {editPage=std::max(0,std::min(MenuPages-1,editPage+(dx<0?1:-1))); dirty=true;}
+    return;
+  }
   if(netOpen) return;
   if(!inGame) {if(abs(dx)>abs(dy)) {page=std::max(0,std::min(MenuPages-1,page+(dx<0?1:-1))); dirty=true;} return;}
   if(modal!=Modal::None || sy<118) return;
@@ -285,6 +345,11 @@ void setup() {
   }
   Serial.printf("IMU: %s\n",imuReady?"QMI8658 ready":"unavailable");
   prefsReady=prefs.begin("pocketarcade",false);
+  menuOrder.reset();
+  if(prefsReady && prefs.getBytesLength("menuorder")==sizeof(menuOrder.ids)) {
+    MenuOrder stored;
+    if(prefs.getBytes("menuorder",stored.ids,sizeof(stored.ids))==sizeof(stored.ids) && stored.valid()) menuOrder=stored;
+  }
   if(prefsReady) for(int i=0;i<8;++i) {char key[8]; snprintf(key,sizeof(key),"b%d",i); best[i]=prefs.getUInt(key,0);}
   networkBegin(); clockText(menuClock);
   game.seed(esp_random()); lastTick=lastDynamic=millis();
@@ -319,17 +384,13 @@ void loop() {
       game.tetrisAction(a); finger.repeated=true; finger.lastRepeat=now; dirty=true;
     }
   }
-  // Debounced user key opens or closes the pause dialog.
+  // Key3 enters standby. Press Key3 again to wake.
   static bool rawKey=false,stableKey=false; static uint32_t keyChanged=0;
   bool keyDown=digitalRead(KEY)==LOW;
   if(keyDown!=rawKey) {rawKey=keyDown; keyChanged=now;}
   if(rawKey!=stableKey && now-keyChanged>=35) {
     stableKey=rawKey;
-    if(stableKey && inGame) {
-      if(modal==Modal::None) openModal(Modal::Pause);
-      else if(modal==Modal::Pause) resumeGame();
-      dirty=true;
-    }
+    if(stableKey) {enterStandby(); return;}
   }
   if(inGame && modal==Modal::None) {
     int oldHead=game.snake[0],oldY=game.py,oldPiece=game.piece,oldLines=game.lines;
@@ -353,8 +414,9 @@ void loop() {
   }
   if(dirty && now-lastFrame>=25) {
     if(inGame) {drawGame(game,best[int(game.id)],imuReady); if(modal!=Modal::None) drawModal(game,modal);}
+    else if(editing) drawOrderEditor(draftOrder,editPage,editSaveFailed);
     else if(netOpen) drawNetwork(networkView());
-    else drawMenu(page,menuClock,networkView().connected);
+    else drawMenu(page,menuClock,networkView().connected,&menuOrder);
     display.draw16bitRGBBitmap(0,0,ui::pixels(),480,480);
     if(!otaConfirmed && touchReady) {
       esp_ota_img_states_t state;

@@ -24,7 +24,7 @@ Preferences config;
 WebServer portal(80);
 SensorPCF85063 rtc;
 String wifiName, wifiPassword, manifestUrl, portalToken;
-bool rtcReady=false, configReady=false, portalActive=false, savePending=false, ntpStarted=false;
+bool rtcReady=false, configReady=false, portalActive=false, savePending=false, ntpStarted=false, networkActive=false;
 uint32_t portalStarted=0, savedAt=0;
 std::atomic<bool> timeSynced{false};
 std::atomic<int> downloadProgress{0};
@@ -107,11 +107,11 @@ void saveForm() {
   portal.send(200,"text/html; charset=utf-8","<meta charset=utf-8><h2>设置已保存</h2><p>请返回开发板查看连接状态。</p>");
   savePending=true; savedAt=millis();
 }
-void stopPortal() {
+void stopPortal(bool reconnect=true) {
   if(!portalActive) return;
   portal.stop(); WiFi.softAPdisconnect(true); portalActive=false; savePending=false;
   memset(view.apPassword,0,sizeof(view.apPassword));
-  connectWifi();
+  if(reconnect) connectWifi();
 }
 bool startPortal() {
   char name[32]; snprintf(name,sizeof(name),"PocketArcade-%04X",unsigned(ESP.getEfuseMac() & 0xffff));
@@ -231,10 +231,12 @@ void networkBegin() {
   WiFi.persistent(false);
   portal.on("/",HTTP_GET,serveForm); portal.on("/save",HTTP_POST,saveForm);
   portal.onNotFound([](){portal.send(404,"text/plain","Not found");});
-  connectWifi();
+  WiFi.mode(WIFI_OFF);
 }
 bool networkTick() {
   bool changed=false; uint32_t now=millis();
+  if(timeSynced.exchange(false)) {storeClock(); changed=true;}
+  if(!networkActive) return changed;
   if(portalActive) {
     portal.handleClient();
     now=millis();
@@ -248,7 +250,6 @@ bool networkTick() {
     strlcpy(view.ssid,wifiName.c_str(),sizeof(view.ssid)); changed=true;
   }
   if(connected && !ntpStarted) {configTzTime("CST-8","ntp.aliyun.com","pool.ntp.org","time.google.com"); ntpStarted=true;}
-  if(timeSynced.exchange(false)) {storeClock(); changed=true;}
   if(view.stage==NetStage::Checking || view.stage==NetStage::Downloading) {
     portENTER_CRITICAL(&jobLock); bool done=jobDone; portEXIT_CRITICAL(&jobLock);
     if(done) {
@@ -264,7 +265,22 @@ bool networkTick() {
   }
   return changed;
 }
-void networkOpen() {view.stage=NetStage::Settings; view.progress=0;}
+void networkOpen() {
+  view.stage=NetStage::Settings; view.progress=0;
+  networkActive=true; connectWifi();
+}
+bool networkCanSuspend() {
+  return view.stage!=NetStage::Checking && view.stage!=NetStage::Downloading && view.stage!=NetStage::Ready;
+}
+void networkSuspend() {
+  if(!networkActive) return;
+  if(portalActive) {stopPortal(false); view.stage=NetStage::Settings;}
+  if(ntpStarted) {esp_sntp_stop(); ntpStarted=false;}
+  WiFi.setAutoReconnect(false);
+  WiFi.disconnect(false,false);
+  WiFi.mode(WIFI_OFF);
+  view.connected=false; networkActive=false; view.stage=NetStage::Settings;
+}
 const NetView &networkView() {return view;}
 void clockText(char out[6]) {
   time_t now=time(nullptr); tm local={};

@@ -14,6 +14,8 @@ struct NetView {
 void networkBegin();
 bool networkTick();
 void networkOpen();
+bool networkCanSuspend();
+void networkSuspend();
 // Returns true when the caller should return to the game menu.
 bool networkTap(int x, int y);
 const NetView &networkView();

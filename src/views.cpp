@@ -80,7 +80,7 @@ static void backdrop() {
   // Quiet corner details keep the main playing area clear.
   for(int x=368;x<480;x+=14) for(int y=8;y<64;y+=14) circle(x,y,1,EDGE);
 }
-void drawMenu(int page, const char *clock, bool connected) {
+void drawMenu(int page, const char *clock, bool connected, const MenuOrder *order) {
   backdrop();
   roundRect(16,14,46,46,14,MINT);
   for(int r=0;r<2;++r) for(int c=0;c<2;++c) roundRect(26+c*13,24+r*13,10,10,3,BG);
@@ -91,16 +91,28 @@ void drawMenu(int page, const char *clock, bool connected) {
   roundRect(16,76,448,1,0,EDGE);
   int base=page*4;
   for(int k=0;k<4;++k) {
-    int id=base+k, x=16+(k%2)*232, y=90+(k/2)*173;
-    if(id>=GameCount) {
+    int slot=base+k, x=16+(k%2)*232, y=90+(k/2)*173;
+    if(slot==GameCount) {
+      roundRect(x,y,216,161,20,EDGE); roundRect(x+1,y+1,214,159,19,PANEL);
+      roundRect(x+12,y+12,79,70,15,mix(PANEL,MINT,35));
+      // Three bars with handles represent the order editor.
+      for(int r=0;r<3;r++) {
+        roundRect(x+24,y+25+r*16,10,10,3,MINT);
+        roundRect(x+40,y+28+r*16,36-r*5,4,2,MINT);
+      }
+      text(x+15,y+106,"编辑排序",32,TEXT); text(x+15,y+140,"自定义游戏顺序",20,MUTED);
+      continue;
+    }
+    if(slot>GameCount) {
       roundRect(x,y,216,161,20,PANEL); roundRect(x+1,y+1,214,159,19,BG);
       continue;
     }
+    int id=order?order->ids[slot]:slot;
     Color a=ACCENTS[id];
     roundRect(x,y,216,161,20,EDGE); roundRect(x+1,y+1,214,159,19,PANEL);
     roundRect(x+12,y+12,79,70,15,mix(PANEL,a,35));
     icon(id,x+20,y+15,59);
-    char num[16]; std::snprintf(num,sizeof(num),"%02d",id+1);
+    char num[16]; std::snprintf(num,sizeof(num),"%02d",slot+1);
     center(x+188,y+24,num,20,MUTED);
     rect(x+167,y+43,32,2,a);
     text(x+15,y+106,NAMES[id],32,TEXT);
@@ -109,6 +121,28 @@ void drawMenu(int page, const char *clock, bool connected) {
   roundRect(16,438,62,38,12,PANEL); arrow(47,457,Left,18,page?MINT:MUTED);
   roundRect(402,438,62,38,12,PANEL); arrow(433,457,Right,18,page<MenuPages-1?MINT:MUTED);
   for(int i=0;i<MenuPages;++i) circle(240-(MenuPages-1)*25/2+i*25,457,5,page==i?MINT:EDGE);
+}
+void drawOrderEditor(const MenuOrder &order,int page,bool saveFailed) {
+  backdrop();
+  button(16,12,88,48,"取消",MUTED); center(240,36,"编辑游戏顺序",32,TEXT);
+  button(376,12,88,48,"重置",MINT); rect(16,76,448,1,EDGE);
+  for(int row=0;row<4;row++) {
+    int pos=page*4+row, y=90+row*72;
+    if(pos>=GameCount) continue;
+    roundRect(16,y,448,64,15,PANEL);
+    char num[8]; std::snprintf(num,sizeof(num),"%02d",pos+1);
+    text(28,y+32,num,20,MUTED); text(69,y+32,gameName(GameId(order.ids[pos])),24,TEXT);
+    for(int d=0;d<2;d++) {
+      int x=346+d*58; bool enabled=d==0?pos>0:pos<GameCount-1;
+      roundRect(x,y+7,50,50,12,enabled?RAISED:BG);
+      arrow(x+25,y+32,d==0?Up:Down,20,enabled?MINT:EDGE);
+    }
+  }
+  roundRect(16,382,62,38,12,PANEL); arrow(47,401,Left,18,page?MINT:EDGE);
+  roundRect(402,382,62,38,12,PANEL); arrow(433,401,Right,18,page<MenuPages-1?MINT:EDGE);
+  char pages[16]; std::snprintf(pages,sizeof(pages),"%d / %d",page+1,MenuPages);
+  center(240,401,pages,20,MUTED);
+  button(92,430,296,46,saveFailed?"保存失败，重试":"保存顺序",saveFailed?CORAL:MINT,true);
 }
 static void gameHeader(GameId id) {
   backdrop();

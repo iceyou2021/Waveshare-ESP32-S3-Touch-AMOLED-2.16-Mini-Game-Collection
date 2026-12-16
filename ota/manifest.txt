@@ -1,6 +1,6 @@
 format=1
 board=waveshare-216
-version=3
-url=https://raw.githubusercontent.com/iceyou2021/Waveshare-ESP32-S3-Touch-AMOLED-2.16-Mini-Game-Collection/main/firmware/pocket-arcade-v3-app.bin
-size=2145728
-sha256=724d723a4d8bd080f9691224489f725b3beba30e297d7bdb46e41c41398cd7d6
+version=4
+url=https://raw.githubusercontent.com/iceyou2021/Waveshare-ESP32-S3-Touch-AMOLED-2.16-Mini-Game-Collection/main/firmware/pocket-arcade-v4-app.bin
+size=2170816
+sha256=af9efe9768a638f4f584511639e601fcbf0d4cea40738571ac10c5736a5348c5

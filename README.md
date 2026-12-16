@@ -24,24 +24,32 @@
 | 二十四点 | 依次选择数字、运算符和第二个数字，可撤销、换题和查看原题解 |
 | 节奏点击 | 在圆环收缩时点击对应区域，完成二十拍；提供视觉节拍 |
 
-进入游戏会显示玩法说明。游戏顶部可暂停返回菜单或重新开始，板载 GPIO18 用户键也可暂停和继续。2048 和贪吃蛇的最高分保存在设备的 NVS 中。
+进入游戏会显示玩法说明。游戏顶部可暂停返回菜单或重新开始。2048 和贪吃蛇的最高分保存在设备的 NVS 中。
+
+## v4 待机和菜单排序
+
+按板载 Key3（GPIO18）熄屏并进入轻睡眠，再按一次唤醒。游戏会停在暂停界面。升级检查、下载和待重启期间不能进入待机。唤醒后保持离线。若轻睡眠接口不可用，固件会关闭屏幕并等待按键唤醒。
+
+翻到主菜单最后一页，点击“编辑排序”。使用上下箭头调整游戏位置，可跨页移动。点击“保存顺序”写入设备，取消会放弃修改，重置可恢复默认顺序。编辑入口固定在末尾。
+
+v3 在正常运行时保持 Wi-Fi 连接并尝试自动重连。v4 只在进入“联网与升级”菜单时开启 Wi-Fi，退出菜单或进入待机时关闭。进入菜单后自动连接已保存的网络，可等待自动校时并检查更新。日常游戏与时钟保持离线。
 
 ## 烧录现成固件
 
-推荐首次安装 [v3 合并固件](firmware/pocket-arcade-v3-merged.bin)，包含十三款游戏、菜单时钟和在线升级。已有的 [v1](firmware/pocket-arcade-merged.bin) 与 [v2](firmware/pocket-arcade-v2-merged.bin) 镜像仍保留。合并镜像从地址 `0x0` 写入，包含引导程序、分区表和应用程序。烧录会覆盖原固件及镜像范围内的 NVS 数据，请先备份需要的数据。
+推荐首次安装 [v4 合并固件](firmware/pocket-arcade-v4-merged.bin)，包含十三款游戏、菜单时钟、在线升级、待机和排序。已有 v3、v2、v1 镜像仍保留。已安装 v3 时可通过菜单检查更新。合并镜像从地址 `0x0` 写入，包含引导程序、分区表和应用程序。烧录会覆盖原固件及镜像范围内的 NVS 数据，请先备份需要的数据。
 
 在电脑安装 Python 和 esptool 5，连接支持数据传输的 USB 线，找到设备的串口后运行以下命令。将 `COM5` 换成实际端口。
 
 ```powershell
 python -m pip install "esptool>=5,<6"
-python -m esptool --chip esp32s3 --port COM5 write-flash 0x0 firmware/pocket-arcade-v3-merged.bin
+python -m esptool --chip esp32s3 --port COM5 write-flash 0x0 firmware/pocket-arcade-v4-merged.bin
 ```
 
-若无法连接，可按住 BOOT、短按复位，再松开 BOOT 后重试。烧录完成后复位设备。在线升级使用 [v3 app.bin](firmware/pocket-arcade-v3-app.bin)。
+若无法连接，可按住 BOOT、短按复位，再松开 BOOT 后重试。烧录完成后复位设备。在线升级使用 [v4 app.bin](firmware/pocket-arcade-v4-app.bin)。
 
 ## 联网、时钟和 OTA
 
-1. 首次通过 USB 安装 v3。旧版固件没有在线升级入口。
+1. 首次通过 USB 安装 v3 或更新版。旧版固件没有在线升级入口。
 2. 在四格主菜单点击右上角时间，进入“联网与升级”，点击“联网设置”。
 3. 手机连接屏幕显示的 `PocketArcade-xxxx` 热点，输入屏幕上的热点密码。若手机提示无互联网，保持连接。
 4. 用手机浏览器打开 `http://192.168.4.1`，输入 2.4 GHz Wi-Fi 名称和密码。升级清单地址已预设为本仓库的 [manifest.txt](ota/manifest.txt)。保存后热点自动关闭，开发板连接路由器。
@@ -52,16 +60,16 @@ python -m esptool --chip esp32s3 --port COM5 write-flash 0x0 firmware/pocket-arc
 
 ## 发布后续版本
 
-本仓库的 `main` 分支提供公开的原始文件地址。每次发布时修改 `include/ota_manifest.h` 中的 `FirmwareVersion` 为递增整数，例如从 3 改为 4，再运行：
+本仓库的 `main` 分支提供公开的原始文件地址。每次发布时修改 `include/ota_manifest.h` 中的 `FirmwareVersion` 为递增整数，例如从 4 改为 5，再运行：
 
 ```powershell
 ./scripts/build.ps1
 git add include/ota_manifest.h firmware ota
-git commit -m "Release v4"
+git commit -m "Release v5"
 git push origin main
 ```
 
-有其他源码改动时一并提交。构建脚本会生成 `firmware/pocket-arcade-v4-app.bin`、合并镜像及 `ota/manifest.txt`，并写入应用镜像的大小和 SHA-256。升级使用 `app.bin`，请勿在清单中填写合并镜像。设备会跳过版本号相同或更低的清单。网络访问 GitHub 原始文件的可用性取决于所在网络。
+有其他源码改动时一并提交。构建脚本会生成 `firmware/pocket-arcade-v5-app.bin`、合并镜像及 `ota/manifest.txt`，并写入应用镜像的大小和 SHA-256。升级使用 `app.bin`，请勿在清单中填写合并镜像。设备会跳过版本号相同或更低的清单。网络访问 GitHub 原始文件的可用性取决于所在网络。
 
 ## 从源码构建
 
@@ -86,6 +94,6 @@ python tests/check_levels.py
 python tests/check_puzzles.py
 ```
 
-测试包含推箱子地图可解性、迷宫连通性、24 点精确题解和节奏判定。`tests/render_preview.cpp` 可用电脑编译器运行并生成界面预览。重力迷宫使用 QMI8658 加速度计，进入时自动记录当前位置，游戏内可再次校准。传感器不可用时可用方向按钮。v3 的屏幕、触摸、RTC、联网和 OTA 流程仍需实板验证。
+测试包含推箱子地图可解性、迷宫连通性、24 点精确题解、节奏判定和菜单排序。`tests/render_preview.cpp` 可用电脑编译器运行并生成界面预览。重力迷宫使用 QMI8658 加速度计，进入时自动记录当前位置，游戏内可再次校准。传感器不可用时可用方向按钮。v4 的待机、唤醒和联网仍需实板验证。
 
 硬件引脚与屏幕初始化参考 [微雪官方资料](https://docs.waveshare.net/ESP32-S3-Touch-AMOLED-2.16/)。
