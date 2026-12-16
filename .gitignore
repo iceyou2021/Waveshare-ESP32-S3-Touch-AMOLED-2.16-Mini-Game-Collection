@@ -1,0 +1,9 @@
+.pio/
+__pycache__/
+*.pyc
+*.exe
+*.bin
+!firmware/*.bin
+*.elf
+build/
+build-log.txt
