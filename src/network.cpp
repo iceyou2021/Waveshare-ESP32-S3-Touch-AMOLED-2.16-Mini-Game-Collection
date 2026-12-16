@@ -1,6 +1,7 @@
 #include "arcade_network.h"
 #include "ota_manifest.h"
 #include "ota_parts.h"
+#include "ota_retry.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WebServer.h>
@@ -33,9 +34,11 @@ uint32_t portalStarted=0, savedAt=0;
 std::atomic<bool> timeSynced{false};
 std::atomic<int> downloadProgress{0};
 std::atomic<bool> downloadRetrying{false};
+std::atomic<int> checkAttempt{0};
+std::atomic<bool> checkMirror{false}, checkClock{false};
 portMUX_TYPE jobLock=portMUX_INITIALIZER_UNLOCKED;
 enum class Job { Check, Download };
-struct JobResult { bool ok=false; ota::Manifest manifest; const char *message=""; };
+struct JobResult { bool ok=false, fromMirror=false; ota::Manifest manifest; const char *message=""; };
 JobResult jobResult;
 bool jobDone=false;
 Job jobType;
@@ -145,19 +148,22 @@ public:
   int status=0;
   ~Https() { close(); }
   void close() {if(client) {esp_http_client_close(client); esp_http_client_cleanup(client); client=nullptr;}}
-  bool open(const std::string &url) {
+  bool open(const std::string &url,int timeoutMs=15000,bool fresh=false) {
     current=url; status=0;
     for(int redirects=0;redirects<=5;redirects++) {
+      status=0;
       if(!ota::httpsUrl(current)) return false;
       location.clear();
-      esp_http_client_config_t cfg={}; cfg.url=current.c_str(); cfg.timeout_ms=15000;
+      esp_http_client_config_t cfg={}; cfg.url=current.c_str(); cfg.timeout_ms=timeoutMs;
+      cfg.user_agent="PocketArcade-OTA/1.0";
       cfg.disable_auto_redirect=true; cfg.event_handler=event; cfg.user_data=this;
       cfg.crt_bundle_attach=esp_crt_bundle_attach; cfg.buffer_size=4096;
       client=esp_http_client_init(&cfg);
+      if(client && fresh) esp_http_client_set_header(client,"Cache-Control","no-cache");
       if(!client || esp_http_client_open(client,0)!=ESP_OK) {close(); return false;}
       length=esp_http_client_fetch_headers(client);
       status=esp_http_client_get_status_code(client);
-      if(length<0) {close(); return false;}
+      if(length<0) {status=0; close(); return false;}
       if(status==200) return true;
       bool redirect=status==301 || status==302 || status==303 || status==307 || status==308;
       close();
@@ -169,16 +175,78 @@ public:
   int read(char *buf,int n) {return esp_http_client_read(client,buf,n);}
   bool complete() {return esp_http_client_is_complete_data_received(client);}
 };
-bool fetchManifest(const std::string &url,ota::Manifest &manifest) {
-  Https h; if(!h.open(url) || h.length>2048) return false;
+enum class ManifestRead { Ok, Network, Http, Invalid };
+ManifestRead fetchManifestOnce(const std::string &url,ota::Manifest &manifest,int &status) {
+  Https h;
+  if(!h.open(url,10000,true)) {
+    status=h.status; return status>0?ManifestRead::Http:ManifestRead::Network;
+  }
+  status=h.status;
+  if(h.length>2048) return ManifestRead::Invalid;
   std::string body; char buf[256];
-  while(body.size()<=2048) {
+  while(true) {
     int n=h.read(buf,sizeof(buf));
-    if(n<0) return false;
-    if(n==0) return h.complete() && ota::parseManifest(body,manifest);
+    if(n<0) return ManifestRead::Network;
+    if(n==0) {
+      if(!h.complete() || (h.length>0 && body.size()!=uint64_t(h.length))) return ManifestRead::Network;
+      return ota::parseManifest(body,manifest)?ManifestRead::Ok:ManifestRead::Invalid;
+    }
+    if(body.size()+n>2048) return ManifestRead::Invalid;
     body.append(buf,n);
   }
-  return false;
+}
+// Wait for the existing STA connection and SNTP service to recover. TLS
+// verification stays enabled even when the clock has not yet synchronized.
+const char *prepareCheckNetwork(int attempt) {
+  if(WiFi.status()!=WL_CONNECTED) {
+    if(attempt>0) WiFi.reconnect();
+    for(int i=0;i<32 && WiFi.status()!=WL_CONNECTED;i++) vTaskDelay(pdMS_TO_TICKS(250));
+  }
+  if(WiFi.status()!=WL_CONNECTED) return "Wi-Fi 连接失败，请检查网络";
+  if(!validTime(time(nullptr))) {
+    checkClock.store(true);
+    for(int i=0;i<40 && WiFi.status()==WL_CONNECTED && !validTime(time(nullptr));i++) vTaskDelay(pdMS_TO_TICKS(250));
+    checkClock.store(false);
+  }
+  if(WiFi.status()!=WL_CONNECTED) return "Wi-Fi 连接失败，请检查网络";
+  if(!validTime(time(nullptr))) return "网络校时失败，请稍后重试";
+  return nullptr;
+}
+const char *fetchManifest(const std::string &url,ota::Manifest &manifest,bool &fromMirror) {
+  bool haveMirror=false, invalid=false, httpFailure=false;
+  ota::Manifest mirrorManifest;
+  const char *networkError=nullptr;
+  fromMirror=false;
+  for(int attempt=0;attempt<ota::ManifestAttempts;attempt++) {
+    bool mirror=ota::useManifestMirror(url,attempt);
+    checkAttempt.store(attempt+1); checkMirror.store(mirror);
+    networkError=prepareCheckNetwork(attempt);
+    if(!networkError) {
+      ota::Manifest candidate; int status=0;
+      ManifestRead result=fetchManifestOnce(mirror?ota::DefaultManifestMirror:url,candidate,status);
+      Serial.printf("OTA check %d/%d, %s, HTTP %d, result %d\n",attempt+1,ota::ManifestAttempts,
+                    mirror?"mirror":"primary",status,int(result));
+      if(result==ManifestRead::Ok) {
+        if(!mirror || candidate.version>ota::FirmwareVersion) {
+          manifest=candidate; fromMirror=mirror; return nullptr;
+        }
+        // A branch CDN can be stale. Keep trying the primary before reporting
+        // that the current version appears up to date.
+        mirrorManifest=candidate; haveMirror=true;
+      } else if(result==ManifestRead::Invalid) invalid=true;
+      else if(result==ManifestRead::Http && !ota::retryableHttpStatus(status)) {
+        httpFailure=true;
+        if(url!=ota::DefaultManifestUrl) return status==404?"找不到升级清单":"升级清单无法访问";
+      }
+    }
+    uint32_t delayMs=ota::manifestRetryDelay(attempt);
+    if(delayMs) vTaskDelay(pdMS_TO_TICKS(delayMs));
+  }
+  if(haveMirror) {manifest=mirrorManifest; fromMirror=true; return nullptr;}
+  if(networkError) return networkError;
+  if(invalid) return "升级清单格式校验失败";
+  if(httpFailure) return "升级清单无法访问，请稍后重试";
+  return "网络检查失败，请稍后重试";
 }
 const char *downloadSingleImage(const ota::Manifest &m) {
   const esp_partition_t *part=esp_ota_get_next_update_partition(nullptr);
@@ -290,8 +358,8 @@ const char *downloadImage(const ota::Manifest &m) {
 void worker(void *) {
   JobResult result;
   if(jobType==Job::Check) {
-    result.ok=fetchManifest(jobUrl.c_str(),result.manifest);
-    result.message=result.ok?"":"无法读取或校验升级清单";
+    const char *error=fetchManifest(jobUrl.c_str(),result.manifest,result.fromMirror);
+    result.ok=!error; result.message=error?error:"";
   } else {
     const char *error=downloadImage(offered);
     result.ok=!error;
@@ -305,7 +373,9 @@ void worker(void *) {
 void message(const char *s) {view.stage=NetStage::Message; strlcpy(view.message,s,sizeof(view.message));}
 void startJob(Job type) {
   jobType=type; jobUrl=manifestUrl; downloadProgress.store(0); downloadRetrying.store(false);
-  view.progress=0; view.retrying=false;
+  checkAttempt.store(1); checkMirror.store(false); checkClock.store(false);
+  view.progress=0; view.retrying=false; view.checkAttempt=1;
+  view.checkingMirror=false; view.checkingTime=false; view.fromMirror=false;
   jobResult=JobResult{};
   portENTER_CRITICAL(&jobLock); jobDone=false; portEXIT_CRITICAL(&jobLock);
   view.stage=type==Job::Check?NetStage::Checking:NetStage::Downloading;
@@ -346,10 +416,19 @@ bool networkTick() {
     if(done) {
       if(!jobResult.ok) message(jobResult.message);
       else if(view.stage==NetStage::Checking) {
-        if(jobResult.manifest.version<=ota::FirmwareVersion) message("当前已是最新版本或清单版本较旧");
-        else {offered=jobResult.manifest; view.version=offered.version; view.size=offered.size; view.stage=NetStage::Offer;}
+        if(jobResult.manifest.version<=ota::FirmwareVersion) {
+          message(jobResult.fromMirror?"备用清单可能较旧，请稍后重试":"当前已是最新版本或清单版本较旧");
+        } else {
+          offered=jobResult.manifest; view.version=offered.version; view.size=offered.size;
+          view.fromMirror=jobResult.fromMirror; view.stage=NetStage::Offer;
+        }
       } else {view.progress=100; view.stage=NetStage::Ready;}
       changed=true;
+    } else if(view.stage==NetStage::Checking) {
+      int attempt=checkAttempt.load(); bool mirror=checkMirror.load(), clock=checkClock.load();
+      if(view.checkAttempt!=attempt || view.checkingMirror!=mirror || view.checkingTime!=clock) {
+        view.checkAttempt=attempt; view.checkingMirror=mirror; view.checkingTime=clock; changed=true;
+      }
     } else if(view.stage==NetStage::Downloading) {
       int progress=downloadProgress.load(); bool retrying=downloadRetrying.load();
       if(view.progress!=progress || view.retrying!=retrying) {
@@ -391,9 +470,8 @@ bool networkTap(int x,int y) {
       else message("无法启动设置热点");
     }
     if(x>=48 && x<432 && y>=278 && y<342) {
-      if(!view.connected) message("请先完成联网设置");
+      if(!wifiName.length()) message("请先完成联网设置");
       else if(!ota::httpsUrl(manifestUrl.c_str())) message("请先设置升级清单地址");
-      else if(!validTime(time(nullptr))) message("请等待网络校时后再试");
       else startJob(Job::Check);
     }
   } else if(view.stage==NetStage::Portal) {

@@ -1,5 +1,6 @@
 #include "arcade_network.h"
 #include "ota_manifest.h"
+#include "ota_retry.h"
 #include "ui.h"
 #include <cstdio>
 using namespace ui;
@@ -36,7 +37,10 @@ void drawNetwork(const NetView &v) {
       break;
     case NetStage::Checking:
       center(240,190,"正在检查更新",32,MINT);
-      center(240,245,"请保持网络连接",24,MUTED);
+      snprintf(buf,sizeof(buf),"%d / %d",v.checkAttempt,ota::ManifestAttempts);
+      center(240,240,buf,24,TEXT);
+      center(240,283,!v.connected?"正在连接 Wi-Fi":v.checkingTime?"正在网络校时":
+             v.checkingMirror?"正在尝试备用地址":v.checkAttempt>1?"网络重试中，请稍候":"请保持网络连接",20,MUTED);
       break;
     case NetStage::Offer:
       snprintf(buf,sizeof(buf),"发现新版本 v%lu",(unsigned long)v.version);
@@ -44,6 +48,7 @@ void drawNetwork(const NetView &v) {
       snprintf(buf,sizeof(buf),"固件大小 %.1f MB",double(v.size)/(1024*1024));
       center(240,211,buf,24,TEXT);
       center(240,282,"升级期间请勿断电",24,GOLD);
+      if(v.fromMirror) center(240,325,"备用清单可能较旧",20,MUTED);
       button(24,378,204,66,"取消",MUTED);
       button(252,378,204,66,"确认升级",MINT,true);
       break;
