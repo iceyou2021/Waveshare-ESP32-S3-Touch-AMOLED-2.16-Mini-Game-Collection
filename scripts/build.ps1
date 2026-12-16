@@ -1,6 +1,7 @@
 param(
   [string]$BuildDir = "",
-  [ValidatePattern('^v[0-9]+$')][string]$Version = ''
+  [ValidatePattern('^v[0-9]+$')][string]$Version = '',
+  [string]$OtaImageUrl = ''
 )
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
@@ -11,6 +12,12 @@ if (-not $Version) { $Version = "v$versionNumber" }
 if ($Version -ne "v$versionNumber") { throw 'Version must match FirmwareVersion in include/ota_manifest.h.' }
 if ($otaHeader -notmatch 'DefaultManifestUrl\s*=\s*"(https://[^\"]+)/ota/manifest\.txt"') { throw 'Missing default OTA repository URL.' }
 $otaBase = $Matches[1]
+if ($OtaImageUrl) {
+  $uri = $null
+  if ($OtaImageUrl.Length -gt 768 -or ![Uri]::TryCreate($OtaImageUrl,[UriKind]::Absolute,[ref]$uri) -or $uri.Scheme -ne 'https' -or $uri.UserInfo -or $uri.Fragment) {
+    throw 'OtaImageUrl must be a public HTTPS URL without credentials or fragment.'
+  }
+}
 if (-not $BuildDir) {
   $sha = [System.Security.Cryptography.SHA256]::Create()
   try { $hash = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Root))).Replace('-','').Substring(0,12) }
@@ -46,7 +53,8 @@ try {
   $appHash = (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash.ToLowerInvariant()
   $appSize = (Get-Item -LiteralPath $app).Length
   if ($appSize -gt 0x640000) { throw 'Application exceeds the OTA partition size.' }
-  $manifest = "format=1`nboard=waveshare-216`nversion=$versionNumber`nurl=$otaBase/firmware/pocket-arcade-$Version-app.bin`nsize=$appSize`nsha256=$appHash`n"
+  $imageUrl = if ($OtaImageUrl) { $OtaImageUrl } else { "$otaBase/firmware/pocket-arcade-$Version-app.bin" }
+  $manifest = "format=1`nboard=waveshare-216`nversion=$versionNumber`nurl=$imageUrl`nsize=$appSize`nsha256=$appHash`n"
   [IO.File]::WriteAllText((Join-Path $otaDir 'manifest.txt'), $manifest, [Text.UTF8Encoding]::new($false))
   Get-ChildItem -LiteralPath $out -Filter '*.bin' -File | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  $([IO.Path]::GetFileName($_.Path))" } |
     Set-Content -Encoding utf8 (Join-Path $out 'SHA256SUMS.txt')

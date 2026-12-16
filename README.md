@@ -71,6 +71,8 @@ git push origin main
 
 有其他源码改动时一并提交。构建脚本会生成 `firmware/pocket-arcade-v5-app.bin`、合并镜像及 `ota/manifest.txt`，并写入应用镜像的大小和 SHA-256。升级使用 `app.bin`，请勿在清单中填写合并镜像。设备会跳过版本号相同或更低的清单。网络访问 GitHub 原始文件的可用性取决于所在网络。
 
+v4 清单通过 jsDelivr 的 GitHub 镜像下载应用，固定到发布提交 `4047e77895be474b45977ebd88012ca8ded066fa`，并继续校验 SHA-256。清单仍由 GitHub 托管。构建默认使用 GitHub 原始文件地址，也可用 `-OtaImageUrl https://...` 指定镜像地址。
+
 ## 从源码构建
 
 安装 PlatformIO Core，进入项目目录运行：
