@@ -1,6 +1,6 @@
 format=1
 board=waveshare-216
-version=5
-url=https://cdn.jsdelivr.net/gh/iceyou2021/Waveshare-ESP32-S3-Touch-AMOLED-2.16-Mini-Game-Collection@7184d2c35c3a981eb5109f1bae7f243d74d4a144/firmware/pocket-arcade-v5-app.bin
-size=2182256
-sha256=6ec833c9e945e0d7b8ac31a055473d2b58fc358d95fa16f5ce710d90981b5497
+version=6
+url=https://cdn.jsdelivr.net/gh/iceyou2021/Waveshare-ESP32-S3-Touch-AMOLED-2.16-Mini-Game-Collection@2c85a6b48f045e89ba7fe7fd400a8dd380620720/firmware/pocket-arcade-v6-app.bin
+size=2246992
+sha256=02d4e7303210bdfbbf7167c925152dfb9b64210e573d67cc82bc018aaf9f2313
