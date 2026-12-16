@@ -36,16 +36,16 @@ v3 在正常运行时保持 Wi-Fi 连接并尝试自动重连。v4 只在进入�
 
 ## 烧录现成固件
 
-推荐首次安装 [v4 合并固件](firmware/pocket-arcade-v4-merged.bin)，包含十三款游戏、菜单时钟、在线升级、待机和排序。已有 v3、v2、v1 镜像仍保留。已安装 v3 时可通过菜单检查更新。合并镜像从地址 `0x0` 写入，包含引导程序、分区表和应用程序。烧录会覆盖原固件及镜像范围内的 NVS 数据，请先备份需要的数据。
+推荐首次安装 [v5 合并固件](firmware/pocket-arcade-v5-merged.bin)，包含十三款游戏、菜单时钟、在线升级、待机和排序。旧版镜像仍保留。合并镜像从地址 `0x0` 写入，包含引导程序、分区表和应用程序。烧录会覆盖原固件及镜像范围内的 NVS 数据，请先备份需要的数据。
 
 在电脑安装 Python 和 esptool 5，连接支持数据传输的 USB 线，找到设备的串口后运行以下命令。将 `COM5` 换成实际端口。
 
 ```powershell
 python -m pip install "esptool>=5,<6"
-python -m esptool --chip esp32s3 --port COM5 write-flash 0x0 firmware/pocket-arcade-v4-merged.bin
+python -m esptool --chip esp32s3 --port COM5 write-flash 0x0 firmware/pocket-arcade-v5-merged.bin
 ```
 
-若无法连接，可按住 BOOT、短按复位，再松开 BOOT 后重试。烧录完成后复位设备。在线升级使用 [v4 app.bin](firmware/pocket-arcade-v4-app.bin)。
+若无法连接，可按住 BOOT、短按复位，再松开 BOOT 后重试。烧录完成后复位设备。在线升级使用 [v5 app.bin](firmware/pocket-arcade-v5-app.bin)。
 
 ## 联网、时钟和 OTA
 
@@ -58,20 +58,22 @@ python -m esptool --chip esp32s3 --port COM5 write-flash 0x0 firmware/pocket-arc
 
 固件使用双 OTA 应用分区。下载失败或校验失败时保留当前启动版本。新版本首次启动后在屏幕和触摸初始化成功时确认；实际回滚能力取决于引导程序的回滚配置。HTTPS 使用证书包验证，清单包含 SHA-256。清单和镜像由仓库维护者控制，目前没有独立的固件签名机制。请保护 GitHub 账户和仓库写入权限。热点仅在设置期间开启，最多十分钟。
 
+从 v5 开始，升级器按 64 KiB 分段下载，每段最多尝试五次，失败时会重连并等待后重试。成功写入的段在本次下载中保留，全部完成后校验整份镜像。断电或重启后需要重新下载。分段文件位于应用镜像同名的 `.bin.parts/` 目录。服务器缺少首段时会回退到整包下载。旧版升级器无法使用分段功能，网络不稳定时建议通过 USB 安装一次 v5。
+
 ## 发布后续版本
 
-本仓库的 `main` 分支提供公开的原始文件地址。每次发布时修改 `include/ota_manifest.h` 中的 `FirmwareVersion` 为递增整数，例如从 4 改为 5，再运行：
+本仓库的 `main` 分支提供公开的原始文件地址。每次发布时修改 `include/ota_manifest.h` 中的 `FirmwareVersion` 为递增整数，例如从 5 改为 6，再运行：
 
 ```powershell
 ./scripts/build.ps1
-git add include/ota_manifest.h firmware ota
-git commit -m "Release v5"
+git add include src scripts tests firmware ota
+git commit -m "Release v6"
 git push origin main
 ```
 
-有其他源码改动时一并提交。构建脚本会生成 `firmware/pocket-arcade-v5-app.bin`、合并镜像及 `ota/manifest.txt`，并写入应用镜像的大小和 SHA-256。升级使用 `app.bin`，请勿在清单中填写合并镜像。设备会跳过版本号相同或更低的清单。网络访问 GitHub 原始文件的可用性取决于所在网络。
+有其他源码改动时一并提交。构建脚本会生成应用镜像、分段目录、合并镜像及 `ota/manifest.txt`，并写入应用镜像的大小和 SHA-256。升级使用 `app.bin`，请勿在清单中填写合并镜像。设备会跳过版本号相同或更低的清单。网络访问 GitHub 原始文件的可用性取决于所在网络。
 
-v4 清单通过 jsDelivr 的 GitHub 镜像下载应用，固定到发布提交 `4047e77895be474b45977ebd88012ca8ded066fa`，并继续校验 SHA-256。清单仍由 GitHub 托管。构建默认使用 GitHub 原始文件地址，也可用 `-OtaImageUrl https://...` 指定镜像地址。
+v5 清单通过 jsDelivr 的 GitHub 镜像下载应用及分段文件，并校验 SHA-256。清单仍由 GitHub 托管。构建默认使用 GitHub 原始文件地址，也可用 `-OtaImageUrl https://...` 指定镜像地址。使用 jsDelivr 时，建议在上传镜像和分段文件后，将清单中的地址固定到包含这些文件的提交 SHA，再单独提交清单。这样可以避免分支缓存影响升级。
 
 ## 从源码构建
 

@@ -53,6 +53,32 @@ try {
   $appHash = (Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash.ToLowerInvariant()
   $appSize = (Get-Item -LiteralPath $app).Length
   if ($appSize -gt 0x640000) { throw 'Application exceeds the OTA partition size.' }
+  # Keep in sync with ota::PartSize. Parts are served as independent files.
+  $partSize = 64 * 1024
+  $partDir = "$app.parts"
+  New-Item -ItemType Directory -Force -Path $partDir | Out-Null
+  $stream = [IO.File]::OpenRead($app)
+  try {
+    $buffer = [byte[]]::new($partSize)
+    $index = 0
+    while ($stream.Position -lt $stream.Length) {
+      $count = 0
+      while ($count -lt $partSize) {
+        $read = $stream.Read($buffer, $count, $partSize - $count)
+        if (!$read) { break }
+        $count += $read
+      }
+      if (!$count) { throw 'Unexpected end of application image.' }
+      $partPath = Join-Path $partDir ('{0:D3}.bin' -f $index)
+      if ($count -eq $partSize) { [IO.File]::WriteAllBytes($partPath, $buffer) }
+      else {
+        $last = [byte[]]::new($count)
+        [Array]::Copy($buffer, $last, $count)
+        [IO.File]::WriteAllBytes($partPath, $last)
+      }
+      $index++
+    }
+  } finally { $stream.Dispose() }
   $imageUrl = if ($OtaImageUrl) { $OtaImageUrl } else { "$otaBase/firmware/pocket-arcade-$Version-app.bin" }
   $manifest = "format=1`nboard=waveshare-216`nversion=$versionNumber`nurl=$imageUrl`nsize=$appSize`nsha256=$appHash`n"
   [IO.File]::WriteAllText((Join-Path $otaDir 'manifest.txt'), $manifest, [Text.UTF8Encoding]::new($false))

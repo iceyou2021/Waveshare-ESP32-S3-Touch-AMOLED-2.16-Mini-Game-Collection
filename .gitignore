@@ -4,6 +4,8 @@ __pycache__/
 *.exe
 *.bin
 !firmware/*.bin
+!firmware/*.bin.parts/
+!firmware/*.bin.parts/*.bin
 *.elf
 build/
 build-log.txt

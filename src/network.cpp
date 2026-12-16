@@ -1,5 +1,6 @@
 #include "arcade_network.h"
 #include "ota_manifest.h"
+#include "ota_parts.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <WebServer.h>
@@ -9,13 +10,16 @@
 #include <esp_http_client.h>
 #include <esp_crt_bundle.h>
 #include <esp_ota_ops.h>
+#include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <esp_sntp.h>
 #include <mbedtls/sha256.h>
 #include <sys/time.h>
 #include <atomic>
+#include <algorithm>
 #include <ctime>
 #include <cstring>
+#include <memory>
 #include <strings.h>
 
 namespace {
@@ -28,6 +32,7 @@ bool rtcReady=false, configReady=false, portalActive=false, savePending=false, n
 uint32_t portalStarted=0, savedAt=0;
 std::atomic<bool> timeSynced{false};
 std::atomic<int> downloadProgress{0};
+std::atomic<bool> downloadRetrying{false};
 portMUX_TYPE jobLock=portMUX_INITIALIZER_UNLOCKED;
 enum class Job { Check, Download };
 struct JobResult { bool ok=false; ota::Manifest manifest; const char *message=""; };
@@ -137,10 +142,11 @@ class Https {
   }
 public:
   int64_t length=-1;
+  int status=0;
   ~Https() { close(); }
   void close() {if(client) {esp_http_client_close(client); esp_http_client_cleanup(client); client=nullptr;}}
   bool open(const std::string &url) {
-    current=url;
+    current=url; status=0;
     for(int redirects=0;redirects<=5;redirects++) {
       if(!ota::httpsUrl(current)) return false;
       location.clear();
@@ -150,7 +156,7 @@ public:
       client=esp_http_client_init(&cfg);
       if(!client || esp_http_client_open(client,0)!=ESP_OK) {close(); return false;}
       length=esp_http_client_fetch_headers(client);
-      int status=esp_http_client_get_status_code(client);
+      status=esp_http_client_get_status_code(client);
       if(length<0) {close(); return false;}
       if(status==200) return true;
       bool redirect=status==301 || status==302 || status==303 || status==307 || status==308;
@@ -174,12 +180,12 @@ bool fetchManifest(const std::string &url,ota::Manifest &manifest) {
   }
   return false;
 }
-bool downloadImage(const ota::Manifest &m) {
+const char *downloadSingleImage(const ota::Manifest &m) {
   const esp_partition_t *part=esp_ota_get_next_update_partition(nullptr);
-  if(!part || m.size>part->size) return false;
-  Https h; if(!h.open(m.url) || (h.length>0 && uint64_t(h.length)!=m.size)) return false;
+  if(!part || m.size>part->size) return "升级分区不可用";
+  Https h; if(!h.open(m.url) || (h.length>0 && uint64_t(h.length)!=m.size)) return "网络下载失败，请重试";
   esp_ota_handle_t handle;
-  if(esp_ota_begin(part,m.size,&handle)!=ESP_OK) return false;
+  if(esp_ota_begin(part,m.size,&handle)!=ESP_OK) return "无法写入升级分区";
   mbedtls_sha256_context hash; mbedtls_sha256_init(&hash);
   bool ok=mbedtls_sha256_starts(&hash,0)==0;
   uint32_t total=0; char buf[4096];
@@ -194,9 +200,92 @@ bool downloadImage(const ota::Manifest &m) {
   mbedtls_sha256_free(&hash);
   const char hex[]="0123456789abcdef";
   if(ok) for(int i=0;i<32;i++) if(m.sha256[2*i]!=hex[digest[i]>>4] || m.sha256[2*i+1]!=hex[digest[i]&15]) {ok=false; break;}
-  if(!ok) {esp_ota_abort(handle); return false;}
-  if(esp_ota_end(handle)!=ESP_OK) return false;
-  return esp_ota_set_boot_partition(part)==ESP_OK;
+  if(!ok) {esp_ota_abort(handle); return "下载或校验失败，请重试";}
+  if(esp_ota_end(handle)!=ESP_OK) return "固件校验失败";
+  return esp_ota_set_boot_partition(part)==ESP_OK?nullptr:"无法设置启动分区";
+}
+
+// Each part is an ordinary HTTPS file. Retry the current part on a broken
+// connection, without relying on the server supporting HTTP Range requests.
+bool fetchPart(const std::string &url,uint32_t expected,uint8_t *buffer,bool &missing) {
+  missing=false;
+  if(url.empty() || !expected) return false;
+  for(int attempt=0;attempt<5;attempt++) {
+    if(WiFi.status()!=WL_CONNECTED) {
+      downloadRetrying.store(true);
+      WiFi.reconnect();
+      for(int wait=0;wait<30 && WiFi.status()!=WL_CONNECTED;wait++) vTaskDelay(pdMS_TO_TICKS(500));
+    }
+    if(WiFi.status()==WL_CONNECTED) {
+      Https h;
+      if(h.open(url)) {
+        if(h.length<=0 || uint64_t(h.length)==expected) {
+          uint32_t received=0;
+          while(received<expected) {
+            int n=h.read((char*)buffer+received, std::min<uint32_t>(4096,expected-received));
+            if(n<=0) break;
+            received+=n;
+          }
+          if(received==expected) {
+            char extra;
+            if(h.complete() || (h.read(&extra,1)==0 && h.complete())) {
+              downloadRetrying.store(false); return true;
+            }
+          }
+          Serial.printf("OTA part read incomplete: %lu/%lu, attempt %d\n",(unsigned long)received,(unsigned long)expected,attempt+1);
+        }
+      } else if(h.status==404) {
+        missing=true; downloadRetrying.store(false); return false;
+      }
+      Serial.printf("OTA part attempt %d failed, HTTP %d\n",attempt+1,h.status);
+    }
+    if(attempt<4) {
+      downloadRetrying.store(true);
+      vTaskDelay(pdMS_TO_TICKS(1000U<<attempt));
+    }
+  }
+  downloadRetrying.store(false);
+  return false;
+}
+const char *downloadImage(const ota::Manifest &m) {
+  const esp_partition_t *part=esp_ota_get_next_update_partition(nullptr);
+  if(!part || m.size>part->size) return "升级分区不可用";
+  auto freeBuffer=[](uint8_t *p){heap_caps_free(p);};
+  std::unique_ptr<uint8_t,decltype(freeBuffer)> buffer(
+    (uint8_t*)heap_caps_malloc(ota::PartSize,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT),freeBuffer);
+  if(!buffer) buffer.reset((uint8_t*)heap_caps_malloc(ota::PartSize,MALLOC_CAP_8BIT));
+  if(!buffer) return "内存不足，无法升级";
+  bool missing=false;
+  uint32_t length=ota::partLength(m.size,0);
+  if(!fetchPart(ota::partUrl(m.url,0),length,buffer.get(),missing)) {
+    // Existing manifests may point to a single image without part files.
+    if(missing) {buffer.reset(); return downloadSingleImage(m);}
+    return "网络下载失败，请重试";
+  }
+  esp_ota_handle_t handle;
+  if(esp_ota_begin(part,m.size,&handle)!=ESP_OK) return "无法写入升级分区";
+  mbedtls_sha256_context hash; mbedtls_sha256_init(&hash);
+  const char *error=mbedtls_sha256_starts(&hash,0)==0?nullptr:"固件校验失败";
+  uint32_t total=0;
+  for(uint32_t index=0;!error && total<m.size;index++) {
+    length=ota::partLength(m.size,index);
+    if(index && !fetchPart(ota::partUrl(m.url,index),length,buffer.get(),missing)) {
+      error="网络下载失败，请重试"; break;
+    }
+    if(esp_ota_write(handle,buffer.get(),length)!=ESP_OK) error="固件写入失败";
+    else if(mbedtls_sha256_update(&hash,buffer.get(),length)!=0) error="固件校验失败";
+    else {total+=length; downloadProgress.store(int(uint64_t(total)*100/m.size));}
+  }
+  unsigned char digest[32];
+  if(!error && mbedtls_sha256_finish(&hash,digest)!=0) error="固件校验失败";
+  mbedtls_sha256_free(&hash);
+  const char hex[]="0123456789abcdef";
+  if(!error) for(int i=0;i<32;i++) if(m.sha256[2*i]!=hex[digest[i]>>4] || m.sha256[2*i+1]!=hex[digest[i]&15]) {
+    error="固件校验失败"; break;
+  }
+  if(error) {esp_ota_abort(handle); return error;}
+  if(esp_ota_end(handle)!=ESP_OK) return "固件校验失败";
+  return esp_ota_set_boot_partition(part)==ESP_OK?nullptr:"无法设置启动分区";
 }
 void worker(void *) {
   JobResult result;
@@ -204,8 +293,9 @@ void worker(void *) {
     result.ok=fetchManifest(jobUrl.c_str(),result.manifest);
     result.message=result.ok?"":"无法读取或校验升级清单";
   } else {
-    result.ok=downloadImage(offered);
-    result.message=result.ok?"":"下载或校验失败，原固件保留";
+    const char *error=downloadImage(offered);
+    result.ok=!error;
+    result.message=error?error:"";
   }
   // Publish the result before setting the flag under the cross-core lock.
   jobResult=result;
@@ -214,7 +304,8 @@ void worker(void *) {
 }
 void message(const char *s) {view.stage=NetStage::Message; strlcpy(view.message,s,sizeof(view.message));}
 void startJob(Job type) {
-  jobType=type; jobUrl=manifestUrl; downloadProgress.store(0);
+  jobType=type; jobUrl=manifestUrl; downloadProgress.store(0); downloadRetrying.store(false);
+  view.progress=0; view.retrying=false;
   jobResult=JobResult{};
   portENTER_CRITICAL(&jobLock); jobDone=false; portEXIT_CRITICAL(&jobLock);
   view.stage=type==Job::Check?NetStage::Checking:NetStage::Downloading;
@@ -259,8 +350,11 @@ bool networkTick() {
         else {offered=jobResult.manifest; view.version=offered.version; view.size=offered.size; view.stage=NetStage::Offer;}
       } else {view.progress=100; view.stage=NetStage::Ready;}
       changed=true;
-    } else if(view.stage==NetStage::Downloading && view.progress!=downloadProgress.load()) {
-      view.progress=downloadProgress.load(); changed=true;
+    } else if(view.stage==NetStage::Downloading) {
+      int progress=downloadProgress.load(); bool retrying=downloadRetrying.load();
+      if(view.progress!=progress || view.retrying!=retrying) {
+        view.progress=progress; view.retrying=retrying; changed=true;
+      }
     }
   }
   return changed;

@@ -52,7 +52,7 @@ void drawNetwork(const NetView &v) {
       roundRect(32,216,416,26,13,PANEL);
       if(v.progress>0) roundRect(32,216,416*v.progress/100,26,13,MINT);
       snprintf(buf,sizeof(buf),"%d%%",v.progress); center(240,282,buf,32,TEXT);
-      center(240,344,"请勿断电",24,GOLD);
+      center(240,344,v.retrying?"网络重试中，请稍候":"请勿断电",24,GOLD);
       break;
     case NetStage::Ready:
       center(240,180,"升级文件已校验",32,MINT);

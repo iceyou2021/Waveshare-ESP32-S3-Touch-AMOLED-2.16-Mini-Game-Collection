@@ -4,7 +4,7 @@
 enum class NetStage { Settings, Portal, Checking, Offer, Downloading, Ready, Message };
 struct NetView {
   NetStage stage = NetStage::Settings;
-  bool connected = false, configured = false, hasManifest = false;
+  bool connected = false, configured = false, hasManifest = false, retrying = false;
   char ssid[33] = {}, apName[32] = {}, apPassword[16] = {};
   char message[96] = {};
   uint32_t version = 0, size = 0;
